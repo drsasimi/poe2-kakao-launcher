@@ -62,7 +62,8 @@ function createWindow(): void {
 
   // HMR for renderer base on electron-vite cli.
   // Load the remote URL for development or the local html file for production.
-  mainWindow.loadURL('https://pathofexile2.kakaogames.com')
+  // 루트(/)는 게임 시작 버튼이 없는 poe2.kakaogames.com 으로 리다이렉트되므로 /main 으로 직접 진입
+  mainWindow.loadURL('https://pathofexile2.kakaogames.com/main')
 }
 
 // This method will be called when Electron has finished
