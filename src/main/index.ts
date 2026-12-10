@@ -24,7 +24,10 @@ function createWindow(): void {
     ...(process.platform === 'linux' ? { icon } : {}),
     webPreferences: {
       preload: join(__dirname, '../preload/index.mjs'),
-      sandbox: false
+      sandbox: false,
+      // 홈페이지는 너비 1280px 이하에서 게임 시작 버튼이 없는 모바일 레이아웃으로 바뀐다.
+      // 스팀덱(1280x800)에서도 PC 레이아웃이 나오도록 축소해 CSS 너비를 약 1422px로 만든다.
+      zoomFactor: 0.9
     }
   })
 
