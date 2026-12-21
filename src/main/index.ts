@@ -1,5 +1,4 @@
-import { app, BrowserWindow, ipcMain } from 'electron'
-import { join } from 'path'
+import { app, BrowserWindow } from 'electron'
 import { electronApp, optimizer } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
 import { poe2Launch } from './poe2launch'
@@ -23,7 +22,8 @@ function createWindow(): void {
     autoHideMenuBar: true,
     ...(process.platform === 'linux' ? { icon } : {}),
     webPreferences: {
-      preload: join(__dirname, '../preload/index.mjs'),
+      // 원격 홈페이지를 띄우는 창이라 preload(window.electron)를 붙이지 않는다.
+      // 붙이면 홈페이지의 모든 스크립트가 런처의 환경변수와 IPC에 접근할 수 있다.
       sandbox: false,
       // 홈페이지는 너비 1280px 이하에서 게임 시작 버튼이 없는 모바일 레이아웃으로 바뀐다.
       // 스팀덱(1280x800)에서도 PC 레이아웃이 나오도록 축소해 CSS 너비를 약 1422px로 만든다.
@@ -44,10 +44,7 @@ function createWindow(): void {
           frame: false,
           fullscreenable: false,
           parent: mainWindow,
-          backgroundColor: 'black',
-          webPreferences: {
-            preload: join(__dirname, '../preload/index.mjs')
-          }
+          backgroundColor: 'black'
         }
       }
     }
@@ -82,9 +79,6 @@ app.whenReady().then(() => {
   app.on('browser-window-created', (_, window) => {
     optimizer.watchWindowShortcuts(window)
   })
-
-  // IPC test
-  ipcMain.on('ping', () => console.log('pong'))
 
   createWindow()
 
