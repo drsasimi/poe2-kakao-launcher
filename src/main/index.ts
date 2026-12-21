@@ -71,7 +71,16 @@ function createWindow(): void {
       // Origin Event Cancel
       event.preventDefault()
 
-      void poe2Launch(mainWindow, url)
+      // 공식 사이트(https://*.kakaogames.com)에서 온 실행 요청만 처리한다.
+      if (!isKakaoGamesUrl(mainWindow.webContents.getURL())) {
+        console.log('Ignored a launch request from a non-Kakao Games page')
+        return
+      }
+
+      // 오류 메시지에는 토큰이 들어가지 않는다(decodeURIComponent/spawn 오류).
+      poe2Launch(mainWindow, url).catch((error) => {
+        console.error('Launch failed:', error instanceof Error ? error.message : 'unknown error')
+      })
     }
   })
 

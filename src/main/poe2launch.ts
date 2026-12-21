@@ -51,11 +51,16 @@ export async function poe2Launch(win: BrowserWindow, url: string): Promise<void>
         if (response.response === 0) {
           spawn(`${path.win32.join(gamePath, executeKakao64)}`, ['--kakao', token, userCode], {
             cwd: gamePath
+          }).on('error', (error) => {
+            // error.message에는 실행 파일 경로만 들어가고 인자(토큰)는 들어가지 않는다.
+            console.error('Game launch failed:', error.message)
           })
         }
         if (response.response === 1) {
           spawn(`${path.win32.join(gamePath, executeKakao64)}`, {
             cwd: gamePath
+          }).on('error', (error) => {
+            console.error('Game launch failed:', error.message)
           })
         }
         // if (response.response === 2) {
@@ -283,13 +288,14 @@ async function poe2Setup(win: BrowserWindow): Promise<void> {
   // https://patch.poe2.kakaogames.com/kg_live/Game/poe2/Install/PathOfExile2_Setup.exe
   const url = 'https://patch.poe2.kakaogames.com/kg_live/Game/poe2/Install/PathOfExile2_Setup.exe'
 
-  const targetDir = app.getPath('temp')
-  console.log('Target Directory:', targetDir)
-
-  // targetDir 경로가 존재하지 않는 경우 폴더 생성
-  if (!fs.existsSync(targetDir)) {
-    fs.mkdirSync(targetDir, { recursive: true })
+  // 공용 temp 바로 아래 고정 이름 대신, 매번 새로 만든 전용 폴더에 받는다.
+  // 같은 PC의 다른 프로그램이 같은 경로에 파일을 미리 두는 경우를 막는다.
+  const tempRoot = app.getPath('temp')
+  if (!fs.existsSync(tempRoot)) {
+    fs.mkdirSync(tempRoot, { recursive: true })
   }
+  const targetDir = await fs.promises.mkdtemp(path.join(tempRoot, 'poe2-setup-'))
+  console.log('Target Directory:', targetDir)
 
   try {
     await download(win, url, {
@@ -300,7 +306,9 @@ async function poe2Setup(win: BrowserWindow): Promise<void> {
     // 다운로드 완료 후 실행
     const setupPath = path.join(targetDir, 'PathOfExile2_Setup.exe')
     console.log('Setup Path:', setupPath)
-    spawn(setupPath)
+    spawn(setupPath).on('error', (error) => {
+      console.error('Setup launch failed:', error.message)
+    })
   } catch (error) {
     if (error instanceof CancelError) {
       console.log('Download is canceled')
