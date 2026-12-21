@@ -13,6 +13,21 @@ export function getAutoUpdater(): AppUpdater {
 
 const log = require('electron-log')
 
+// 팝업은 https 이고 호스트가 kakaogames.com 또는 그 하위 도메인일 때만 연다.
+// 주소 문자열에 'kakaogames.com'이 들어 있기만 한 다른 사이트(예: 쿼리 문자열)는 거부한다.
+function isKakaoGamesUrl(raw: string): boolean {
+  let parsed: URL
+  try {
+    parsed = new URL(raw)
+  } catch {
+    return false
+  }
+  const host = parsed.hostname.toLowerCase()
+  return (
+    parsed.protocol === 'https:' && (host === 'kakaogames.com' || host.endsWith('.kakaogames.com'))
+  )
+}
+
 function createWindow(): void {
   // Create the browser window.
   const mainWindow = new BrowserWindow({
@@ -37,7 +52,7 @@ function createWindow(): void {
   })
 
   mainWindow.webContents.setWindowOpenHandler((details) => {
-    if (details.url.includes('kakaogames.com')) {
+    if (isKakaoGamesUrl(details.url)) {
       return {
         action: 'allow',
         overrideBrowserWindowOptions: {
