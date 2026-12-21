@@ -25,15 +25,15 @@ const POE2_FAST_SCAN_CHILD_PATHS = [
 export async function poe2Launch(win: BrowserWindow, url: string): Promise<void> {
   // Url Unescape
   const unescapedUrl = decodeURIComponent(url).replace('kakaogamesstarter://', '')
-  console.log('Unescaped Url:', unescapedUrl)
 
   // '|' Split
   const [gameCode, gameStatus, execute, token, userCode] = unescapedUrl.split('|')
   console.log('Game Code:', gameCode)
   console.log('Game Status:', gameStatus)
   console.log('Execute:', execute)
-  console.log('Token:', token)
-  console.log('User Code:', userCode)
+  // 실행 토큰과 userCode는 로그로 남기지 않는다. 있는지만 기록한다.
+  console.log('Token:', token ? 'present' : 'missing')
+  console.log('User Code:', userCode ? 'present' : 'missing')
 
   const executeKakao64 = 'PathOfExile_x64_KG.exe'
   const gamePath = await resolvePoe2InstallPath(win, executeKakao64)
