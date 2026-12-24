@@ -3,6 +3,7 @@ import * as fs from 'fs'
 import { spawn } from 'child_process'
 import { once } from 'events'
 import * as path from 'path'
+import { parseLaunchUrl } from './launchUrl'
 
 const POE2_INSTALL_PATH_CONFIG = 'poe2-install-path.json'
 const POE2_DRIVE_LETTERS = 'CDEFGHIJKLMNOPQRSTUVWXYZ'.split('')
@@ -23,11 +24,7 @@ const POE2_FAST_SCAN_CHILD_PATHS = [
 ]
 
 export async function poe2Launch(win: BrowserWindow, url: string): Promise<void> {
-  // Url Unescape
-  const unescapedUrl = decodeURIComponent(url).replace('kakaogamesstarter://', '')
-
-  // '|' Split
-  const [gameCode, gameStatus, execute, token, userCode] = unescapedUrl.split('|')
+  const { gameCode, gameStatus, execute, token, userCode } = parseLaunchUrl(url)
   // 실행 토큰과 userCode는 로그로 남기지 않는다. 형식이 바뀌면 다른 칸에 들어올 수도 있어 모두 있는지만 기록한다.
   console.log('Game Code:', gameCode ? 'present' : 'missing')
   console.log('Game Status:', gameStatus ? 'present' : 'missing')
