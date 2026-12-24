@@ -1,11 +1,11 @@
-import { defineConfig, externalizeDepsPlugin } from 'electron-vite'
+import { defineConfig } from 'electron-vite'
 
 export default defineConfig({
   main: {
-    plugins: [externalizeDepsPlugin()]
+    build: { target: 'node24' }
   },
   preload: {
-    plugins: [externalizeDepsPlugin()]
+    build: { target: 'node24' }
   },
-  renderer: {}
+  renderer: { build: { target: 'chrome156' } }
 })

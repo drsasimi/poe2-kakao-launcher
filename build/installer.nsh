@@ -1,3 +1,7 @@
+!macro customHeader
+  !include "installer-powershell-probe.nsh"
+!macroend
+
 !macro preInit
   SetRegView 64
   WriteRegExpandStr HKLM "${INSTALL_REGISTRY_KEY}" InstallLocation "C:\POE2Launcher"
