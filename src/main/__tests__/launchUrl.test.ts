@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { parseLaunchUrl } from '../launchUrl'
+import { isLaunchUrl, parseLaunchUrl } from '../launchUrl'
 
 describe('parseLaunchUrl', () => {
   it('parses the five pipe-delimited fields', () => {
@@ -36,6 +36,32 @@ describe('parseLaunchUrl', () => {
       token: undefined,
       userCode: undefined
     })
+  })
+
+  it('accepts the scheme in any letter case', () => {
+    expect(
+      parseLaunchUrl('KakaoGamesStarter://fakeGame|fakeStatus|fakeExe|fakeToken|fakeUser')
+    ).toMatchObject({ gameCode: 'fakeGame', token: 'fakeToken', userCode: 'fakeUser' })
+    expect(isLaunchUrl('KAKAOGAMESSTARTER://x')).toBe(true)
+  })
+
+  it('uses only the first five fields when the site appends more', () => {
+    expect(
+      parseLaunchUrl('kakaogamesstarter://g|s|e|fakeToken|fakeUser|extra1|extra2')
+    ).toMatchObject({ gameCode: 'g', execute: 'e', token: 'fakeToken', userCode: 'fakeUser' })
+  })
+
+  it('removes the scheme only at the start', () => {
+    expect(
+      parseLaunchUrl('kakaogamesstarter://g|s|e|fake-kakaogamesstarter://-token|fakeUser').token
+    ).toBe('fake-kakaogamesstarter://-token')
+  })
+
+  it('recognizes only addresses that start with the launch scheme', () => {
+    expect(isLaunchUrl('kakaogamesstarter://fake')).toBe(true)
+    expect(isLaunchUrl('https://example.invalid/path/kakaogamesstarter://fake')).toBe(false)
+    expect(isLaunchUrl(' kakaogamesstarter://fake')).toBe(false)
+    expect(isLaunchUrl('kakaogamesstarterx://fake')).toBe(false)
   })
 
   it('preserves the URIError on malformed percent encoding', () => {

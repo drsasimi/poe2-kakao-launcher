@@ -1,7 +1,8 @@
-import { app, BrowserWindow, dialog } from 'electron'
+import { app, BrowserWindow } from 'electron'
 import { electronApp, optimizer } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
-import { getErrorCode, poe2Launch } from './poe2launch'
+import { isLaunchUrl } from './launchUrl'
+import { poe2Launch } from './poe2launch'
 import type { UpdaterHandlers } from './updater'
 
 // 팝업은 https 이고 호스트가 kakaogames.com 또는 그 하위 도메인일 때만 연다.
@@ -92,7 +93,7 @@ export function createWindow(onReadyToShow?: () => void): void {
   blockHttp(mainWindow.webContents)
 
   mainWindow.webContents.on('will-navigate', (event, url) => {
-    if (url.startsWith('kakaogamesstarter://')) {
+    if (isLaunchUrl(url)) {
       // Origin Event Cancel
       event.preventDefault()
 
@@ -101,16 +102,7 @@ export function createWindow(onReadyToShow?: () => void): void {
         return
       }
 
-      // 오류 메시지에 실행 주소나 토큰이 섞일 수 있어 종류만 남긴다.
-      poe2Launch(mainWindow, url).catch((error) => {
-        console.error('Launch failed:', getErrorCode(error))
-        if (mainWindow.isDestroyed()) return
-        dialog.showMessageBox(mainWindow, {
-          type: 'error',
-          title: 'Path of Exile 2',
-          message: '게임을 실행하지 못했습니다. 게임 시작 버튼을 다시 눌러 주세요.'
-        })
-      })
+      void poe2Launch(mainWindow, url)
     }
   })
 

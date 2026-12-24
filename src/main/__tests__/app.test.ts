@@ -29,7 +29,6 @@ const mocks = vi.hoisted(() => {
     on: vi.fn<(event: string, handler: () => void) => void>(),
     show: vi.fn(),
     loadURL: vi.fn(),
-    isDestroyed: vi.fn<() => boolean>(),
     webContents: createContents()
   }
 
@@ -47,7 +46,6 @@ const mocks = vi.hoisted(() => {
       on: vi.fn(),
       quit: vi.fn()
     },
-    dialog: { showMessageBox: vi.fn() },
     electronApp: { setAppUserModelId: vi.fn() },
     optimizer: { watchWindowShortcuts: vi.fn() },
     updater: {
@@ -61,8 +59,7 @@ const mocks = vi.hoisted(() => {
 
 vi.mock('electron', () => ({
   app: mocks.app,
-  BrowserWindow: mocks.BrowserWindow,
-  dialog: mocks.dialog
+  BrowserWindow: mocks.BrowserWindow
 }))
 
 vi.mock('@electron-toolkit/utils', () => ({
@@ -74,10 +71,7 @@ vi.mock('electron-updater', () => ({
   default: { autoUpdater: mocks.updater }
 }))
 
-vi.mock('../poe2launch', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../poe2launch')>()),
-  poe2Launch: vi.fn()
-}))
+vi.mock('../poe2launch', () => ({ poe2Launch: vi.fn() }))
 
 const SITE = 'https://pathofexile2.kakaogames.com/main'
 const LAUNCH_URL = 'kakaogamesstarter://fakeGame%7CfakeStatus%7CfakeExe%7CfakeToken%7CfakeUser'
@@ -160,9 +154,7 @@ describe('createWindow', () => {
   beforeEach(() => {
     vi.resetAllMocks()
     vi.spyOn(console, 'log').mockImplementation(() => {})
-    vi.spyOn(console, 'error').mockImplementation(() => {})
     mocks.window.webContents.getURL.mockReturnValue(SITE)
-    mocks.window.isDestroyed.mockReturnValue(false)
     vi.mocked(poe2Launch).mockResolvedValue()
     createWindow()
   })
@@ -211,30 +203,6 @@ describe('createWindow', () => {
         expect(poe2Launch).not.toHaveBeenCalled()
       }
     )
-
-    it('shows an error without logging the failure message', async () => {
-      const error = Object.assign(new Error('spawn failed fakeToken'), { code: 'ENOENT' })
-      vi.mocked(poe2Launch).mockRejectedValue(error)
-
-      emitNavigation(LAUNCH_URL)
-      await vi.waitFor(() => expect(mocks.dialog.showMessageBox).toHaveBeenCalledOnce())
-
-      expect(mocks.dialog.showMessageBox).toHaveBeenCalledWith(
-        mocks.window,
-        expect.objectContaining({ type: 'error' })
-      )
-      expect(vi.mocked(console.error).mock.calls).toEqual([['Launch failed:', 'ENOENT']])
-    })
-
-    it('does not show an error on a closed window', async () => {
-      mocks.window.isDestroyed.mockReturnValue(true)
-      vi.mocked(poe2Launch).mockRejectedValue(new Error('closed'))
-
-      emitNavigation(LAUNCH_URL)
-      await vi.waitFor(() => expect(console.error).toHaveBeenCalledOnce())
-
-      expect(mocks.dialog.showMessageBox).not.toHaveBeenCalled()
-    })
   })
 
   describe('navigation', () => {

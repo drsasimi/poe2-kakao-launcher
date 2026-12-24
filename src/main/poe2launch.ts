@@ -1,7 +1,6 @@
 import { app, BrowserWindow, dialog, session } from 'electron'
 import * as fs from 'fs'
-import { spawn } from 'child_process'
-import { once } from 'events'
+import { spawn, type ChildProcess } from 'child_process'
 import * as path from 'path'
 import { parseLaunchUrl } from './launchUrl'
 
@@ -23,69 +22,118 @@ const POE2_FAST_SCAN_CHILD_PATHS = [
   'Kakao Games\\Path of Exile2'
 ]
 
+type LaunchState = 'idle' | 'resolving' | 'launching' | 'spawned' | 'failed' | 'cancelled'
+let launchState: LaunchState = 'idle'
+
+export function isLaunchActive(): boolean {
+  return launchState === 'resolving' || launchState === 'launching' || launchState === 'spawned'
+}
+
+class LaunchFailure extends Error {}
+
+const GAME_LAUNCH_FAILURE = '게임 실행에 실패했습니다. 설치 경로를 확인하고 다시 시도해주세요.'
+const LAUNCH_REQUEST_FAILURE = '게임을 실행하지 못했습니다. 게임 시작 버튼을 다시 눌러 주세요.'
+
 export async function poe2Launch(win: BrowserWindow, url: string): Promise<void> {
-  const { gameCode, gameStatus, execute, token, userCode } = parseLaunchUrl(url)
-  // 실행 토큰과 userCode는 로그로 남기지 않는다. 형식이 바뀌면 다른 칸에 들어올 수도 있어 모두 있는지만 기록한다.
-  console.log('Game Code:', gameCode ? 'present' : 'missing')
-  console.log('Game Status:', gameStatus ? 'present' : 'missing')
-  console.log('Execute:', execute ? 'present' : 'missing')
-  console.log('Token:', token ? 'present' : 'missing')
-  console.log('User Code:', userCode ? 'present' : 'missing')
-
-  const executeKakao64 = 'PathOfExile_x64_KG.exe'
-  const gamePath = await resolvePoe2InstallPath(win, executeKakao64)
-
-  if (gamePath) {
-    // 기다리지 않으면 아래에서 난 오류가 처리되지 않은 채 토큰과 함께 출력될 수 있다.
-    await dialog
-      .showMessageBox(win, {
-        type: 'question',
-        buttons: [executeKakao64, `${executeKakao64} (글로벌 버전)`],
-        defaultId: 0,
+  if (isLaunchActive()) {
+    // 설치 파일은 받는 데 오래 걸리므로, 그동안 다시 누르면 기다려 달라고 알린다.
+    if (setupDownloading) {
+      await dialog.showMessageBox(win, {
+        type: 'info',
         title: 'Path of Exile 2',
-        message: '어떤 클라이언트로 실행할까요?'
+        message: '설치 파일을 이미 내려받고 있습니다. 잠시만 기다려 주세요.'
       })
-      .then(async (response) => {
-        if (response.response === 0) {
-          if (!isLaunchValue(token) || !isLaunchValue(userCode)) {
-            throw new Error('Invalid launch request')
-          }
-          const game = spawn(
-            `${path.win32.join(gamePath, executeKakao64)}`,
-            ['--kakao', token, userCode],
-            { cwd: gamePath }
-          )
-          // 실행하지 못하면 여기서 오류가 난다.
-          await once(game, 'spawn')
-        }
-        if (response.response === 1) {
-          const game = spawn(`${path.win32.join(gamePath, executeKakao64)}`, { cwd: gamePath })
-          await once(game, 'spawn')
-        }
-        // if (response.response === 2) {
-        //   // 폰트 선택창 표시
-        //   dialog
-        //     .showOpenDialog(win, {
-        //       properties: ['openFile'],
-        //       filters: [{ name: 'Fonts', extensions: ['ttf'] }],
-        //       title: 'Path of Exile 2 폰트 변경',
-        //       message: '적용하실 폰트를 선택하세요. 원복은 취소를 해주세요',
-        //       defaultPath: 'Z:\\home\\deck\\'
-        //     })
-        //     .then((result) => {
-        //       const fontPath = (result.filePaths && result.filePaths[0]) || ''
-        //       // 취소한 경우 폰트 원복 절차 진행
-        //       if (result.canceled || fontPath === '') {
-        //         // TODO: 폰트 원복
-        //         poe2RestoreFont(win)
-        //         return
-        //       }
+    }
+    return
+  }
+  launchState = 'resolving'
 
-        //       // 폰트 변경 진행
-        //       poe2ChangeFont(win, fontPath)
-        //     })
-        // }
-      })
+  try {
+    const { gameCode, gameStatus, execute, token, userCode } = parseLaunchUrl(url)
+    // 실행 토큰과 userCode는 로그로 남기지 않는다. 형식이 바뀌면 다른 칸에 들어올 수도 있어 모두 있는지만 기록한다.
+    console.log('Game Code:', gameCode ? 'present' : 'missing')
+    console.log('Game Status:', gameStatus ? 'present' : 'missing')
+    console.log('Execute:', execute ? 'present' : 'missing')
+    console.log('Token:', token ? 'present' : 'missing')
+    console.log('User Code:', userCode ? 'present' : 'missing')
+
+    const executeKakao64 = 'PathOfExile_x64_KG.exe'
+    const gamePath = await resolvePoe2InstallPath(win, executeKakao64)
+    if (!gamePath) {
+      launchState = 'cancelled'
+      return
+    }
+
+    const { response } = await dialog.showMessageBox(win, {
+      type: 'question',
+      buttons: [executeKakao64, `${executeKakao64} (글로벌 버전)`],
+      defaultId: 0,
+      title: 'Path of Exile 2',
+      message: '어떤 클라이언트로 실행할까요?'
+    })
+    if (response !== 0 && response !== 1) {
+      launchState = 'cancelled'
+      return
+    }
+
+    if (response === 0 && (!isLaunchValue(token) || !isLaunchValue(userCode))) {
+      throw new LaunchFailure(LAUNCH_REQUEST_FAILURE)
+    }
+
+    launchState = 'launching'
+    const exe = path.win32.join(gamePath, executeKakao64)
+    // 게임 출력은 읽지 않으므로 파이프를 만들지 않는다. 읽지 않는 파이프가 차면 게임이 멈출 수 있다.
+    const child =
+      response === 0
+        ? spawn(exe, ['--kakao', token, userCode], { cwd: gamePath, stdio: 'ignore' })
+        : spawn(exe, { cwd: gamePath, stdio: 'ignore' })
+    await observeGameProcess(win, child)
+  } catch (error) {
+    // 오류 메시지에 실행 주소나 토큰이 섞일 수 있어 종류만 남긴다.
+    console.error('Launch failed:', getErrorCode(error))
+    await reportLaunchFailure(
+      win,
+      error instanceof LaunchFailure ? error.message : LAUNCH_REQUEST_FAILURE
+    )
+  }
+}
+
+function observeGameProcess(win: BrowserWindow, child: ChildProcess): Promise<void> {
+  return new Promise((resolve, reject) => {
+    let spawned = false
+    let finished = false
+    child.once('spawn', () => {
+      if (finished) return
+      spawned = true
+      launchState = 'spawned'
+      resolve()
+    })
+    child.on('error', () => {
+      if (finished) return
+      finished = true
+      if (spawned) {
+        void reportLaunchFailure(win, GAME_LAUNCH_FAILURE)
+      } else {
+        reject(new LaunchFailure(GAME_LAUNCH_FAILURE))
+      }
+    })
+    child.once('exit', () => {
+      if (finished) return
+      finished = true
+      launchState = 'idle'
+      resolve()
+    })
+  })
+}
+
+async function reportLaunchFailure(win: BrowserWindow, message: string): Promise<void> {
+  try {
+    if (win.isDestroyed()) return
+    await dialog.showMessageBox(win, { type: 'error', title: 'Path of Exile 2', message })
+  } catch {
+    console.warn('Unable to show launch failure dialog')
+  } finally {
+    launchState = 'failed'
   }
 }
 
@@ -102,7 +150,7 @@ export function getErrorCode(error: unknown): string {
 }
 
 async function resolvePoe2InstallPath(win: BrowserWindow, execute: string): Promise<string | null> {
-  const gamePath = findPoe2InstallPath(execute)
+  const gamePath = await findPoe2InstallPath(execute)
 
   if (gamePath) {
     return gamePath
@@ -123,46 +171,23 @@ async function resolvePoe2InstallPath(win: BrowserWindow, execute: string): Prom
   }
 
   if (response.response === 1) {
-    if (setupRunning) {
-      await dialog.showMessageBox(win, {
-        type: 'info',
-        title: 'Path of Exile 2',
-        message: '설치 파일을 이미 내려받고 있습니다. 잠시만 기다려 주세요.'
-      })
-      return null
-    }
-    setupRunning = true
-    try {
-      await poe2Setup(win)
-      dialog.showMessageBox(win, {
-        type: 'info',
-        title: 'Path of Exile 2',
-        message: '설치 프로그램이 표시될것입니다. 설치 완료 후 게임 시작 버튼을 다시 클릭하세요'
-      })
-    } catch (error) {
-      dialog.showMessageBox(win, {
-        type: 'error',
-        title: 'Path of Exile 2',
-        message: '설치 중 오류가 발생했습니다. 다시 시도해주세요\n\n' + getErrorMessage(error)
-      })
-    } finally {
-      setupRunning = false
-    }
+    await poe2Setup(win)
   }
 
   return null
 }
 
-function findPoe2InstallPath(execute: string): string | null {
-  const cachedInstallPath = readCachedPoe2InstallPath(execute)
+async function findPoe2InstallPath(execute: string): Promise<string | null> {
+  const cachedInstallPath = await readCachedPoe2InstallPath(execute)
   if (cachedInstallPath) {
     console.log('Found Path of Exile 2 at cached install path:', cachedInstallPath)
     return cachedInstallPath
   }
 
   for (const installPath of getKnownPoe2InstallPaths()) {
-    if (isPoe2InstallPath(installPath, execute)) {
+    if (await isPoe2InstallPath(installPath, execute)) {
       console.log('Found Path of Exile 2 at known install path:', installPath)
+      await saveCachedPoe2InstallPath(installPath)
       return installPath
     }
   }
@@ -170,23 +195,27 @@ function findPoe2InstallPath(execute: string): string | null {
   for (const drive of POE2_FAST_SCAN_DRIVE_LETTERS) {
     const driveRoot = getDriveRoot(drive)
     try {
-      if (!fs.existsSync(driveRoot)) {
-        continue
-      }
-
-      const entries = fs.readdirSync(driveRoot, { withFileTypes: true })
+      const entries = await fs.promises.readdir(driveRoot, { withFileTypes: true })
       for (const entry of entries) {
         if (!entry.isDirectory()) {
           continue
         }
 
-        const foundPath = findPoe2InstallPathInFirstLevelDirectory(driveRoot, entry.name, execute)
+        const foundPath = await findPoe2InstallPathInFirstLevelDirectory(
+          driveRoot,
+          entry.name,
+          execute
+        )
         if (foundPath) {
           console.log(`Found Path of Exile 2 in ${drive}:`, foundPath)
+          await saveCachedPoe2InstallPath(foundPath)
           return foundPath
         }
       }
     } catch (error) {
+      if (error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT') {
+        continue
+      }
       console.warn(`Unable to scan ${driveRoot}:`, error)
     }
   }
@@ -205,14 +234,14 @@ function getDriveRoot(drive: string): string {
   return `${drive}:\\`
 }
 
-function findPoe2InstallPathInFirstLevelDirectory(
+async function findPoe2InstallPathInFirstLevelDirectory(
   driveRoot: string,
   directoryName: string,
   execute: string
-): string | null {
+): Promise<string | null> {
   for (const childPath of POE2_FAST_SCAN_CHILD_PATHS) {
     const installPath = path.win32.join(driveRoot, directoryName, childPath)
-    if (isPoe2InstallPath(installPath, execute)) {
+    if (await isPoe2InstallPath(installPath, execute)) {
       return installPath
     }
   }
@@ -220,18 +249,22 @@ function findPoe2InstallPathInFirstLevelDirectory(
   return null
 }
 
-function isPoe2InstallPath(installPath: string, execute: string): boolean {
-  return fs.existsSync(path.win32.join(installPath, execute))
+async function isPoe2InstallPath(installPath: string, execute: string): Promise<boolean> {
+  try {
+    return (await fs.promises.stat(path.win32.join(installPath, execute))).isFile()
+  } catch {
+    return false
+  }
 }
 
-function readCachedPoe2InstallPath(execute: string): string | null {
+async function readCachedPoe2InstallPath(execute: string): Promise<string | null> {
   try {
-    const config = JSON.parse(fs.readFileSync(getPoe2InstallPathConfigPath(), 'utf-8'))
+    const config = JSON.parse(await fs.promises.readFile(getPoe2InstallPathConfigPath(), 'utf-8'))
     if (typeof config.installPath !== 'string') {
       return null
     }
 
-    if (isPoe2InstallPath(config.installPath, execute)) {
+    if (await isPoe2InstallPath(config.installPath, execute)) {
       return config.installPath
     }
 
@@ -247,10 +280,15 @@ function readCachedPoe2InstallPath(execute: string): string | null {
   return null
 }
 
-function saveCachedPoe2InstallPath(installPath: string): void {
-  const configPath = getPoe2InstallPathConfigPath()
-  fs.mkdirSync(path.dirname(configPath), { recursive: true })
-  fs.writeFileSync(configPath, JSON.stringify({ installPath }, null, 2))
+async function saveCachedPoe2InstallPath(installPath: string): Promise<void> {
+  try {
+    const configPath = getPoe2InstallPathConfigPath()
+    await fs.promises.mkdir(path.dirname(configPath), { recursive: true })
+    await fs.promises.writeFile(configPath, JSON.stringify({ installPath }, null, 2))
+    console.log('Saved Path of Exile 2 install path:', installPath)
+  } catch (error) {
+    console.warn('Unable to save Path of Exile 2 install path config:', error)
+  }
 }
 
 function getPoe2InstallPathConfigPath(): string {
@@ -277,30 +315,15 @@ async function selectPoe2InstallPath(win: BrowserWindow, execute: string): Promi
 
   const selectedFileName = path.win32.basename(selectedPath).toLowerCase()
   if (selectedFileName !== execute.toLowerCase()) {
-    await dialog.showMessageBox(win, {
-      type: 'error',
-      title: 'Path of Exile 2',
-      message: `${execute} 파일을 선택해주세요.`
-    })
-    return null
+    throw new LaunchFailure(`${execute} 파일을 선택해주세요.`)
   }
 
   const installPath = path.win32.dirname(selectedPath)
-  if (!isPoe2InstallPath(installPath, execute)) {
-    await dialog.showMessageBox(win, {
-      type: 'error',
-      title: 'Path of Exile 2',
-      message: '선택한 실행 파일을 확인할 수 없습니다.'
-    })
-    return null
+  if (!(await isPoe2InstallPath(installPath, execute))) {
+    throw new LaunchFailure('선택한 실행 파일을 확인할 수 없습니다.')
   }
 
-  try {
-    saveCachedPoe2InstallPath(installPath)
-    console.log('Saved Path of Exile 2 install path:', installPath)
-  } catch (error) {
-    console.warn('Unable to save Path of Exile 2 install path config:', error)
-  }
+  await saveCachedPoe2InstallPath(installPath)
 
   return installPath
 }
@@ -308,7 +331,7 @@ async function selectPoe2InstallPath(win: BrowserWindow, execute: string): Promi
 const SETUP_DIR_PREFIX = 'poe2-setup-'
 // 이 시간 동안 받은 양이 늘지 않으면 다운로드를 포기한다.
 const SETUP_STALL_MS = 60_000
-let setupRunning = false
+let setupDownloading = false
 
 // 지난번에 받은 설치 파일을 지운다. 아직 실행 중이라 지우지 못한 폴더는 다음에 지운다.
 async function removeOldSetupDirs(tempRoot: string): Promise<void> {
@@ -394,30 +417,57 @@ async function poe2Setup(win: BrowserWindow): Promise<void> {
   // 공용 temp 바로 아래 고정 이름 대신, 매번 새로 만든 전용 폴더에 받는다.
   // 같은 PC의 다른 프로그램이 같은 경로에 파일을 미리 두는 경우를 막는다.
   const tempRoot = app.getPath('temp')
-  if (!fs.existsSync(tempRoot)) {
-    fs.mkdirSync(tempRoot, { recursive: true })
-  }
-  await removeOldSetupDirs(tempRoot)
-  const targetDir = await fs.promises.mkdtemp(path.join(tempRoot, SETUP_DIR_PREFIX))
-  console.log('Target Directory:', targetDir)
-
+  let targetDir: string | undefined
+  setupDownloading = true
   try {
+    await fs.promises.mkdir(tempRoot, { recursive: true })
+    await removeOldSetupDirs(tempRoot)
+    targetDir = await fs.promises.mkdtemp(path.join(tempRoot, SETUP_DIR_PREFIX))
+    console.log('Target Directory:', targetDir)
     const setupPath = path.join(targetDir, 'PathOfExile2_Setup.exe')
     await downloadSetup(win, url, setupPath)
+    setupDownloading = false
 
     // 다운로드 완료 후 실행
     console.log('Setup Path:', setupPath)
-    await once(spawn(setupPath), 'spawn')
+    await runSetup(win, setupPath)
   } catch (error) {
     console.error('Setup error:', error)
     // 이번에 만든 폴더만 지운다. 지우지 못해도 다음 설치에는 영향이 없다.
     // 취소 직후에는 파일이 아직 열려 있을 수 있어 몇 번 다시 시도한다.
-    await fs.promises
-      .rm(targetDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
-      .catch(() => undefined)
+    if (targetDir) {
+      await fs.promises
+        .rm(targetDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+        .catch(() => undefined)
+    }
 
-    throw error
+    throw new LaunchFailure(
+      '설치 중 오류가 발생했습니다. 다시 시도해주세요\n\n' + getErrorMessage(error)
+    )
+  } finally {
+    setupDownloading = false
   }
+}
+
+// 설치 프로그램이 끝날 때까지 기다린다. 그동안 게임 시작을 다시 눌러도 설치가 겹치지 않는다.
+async function runSetup(win: BrowserWindow, setupPath: string): Promise<void> {
+  const installer = spawn(setupPath)
+  let info: Promise<unknown> = Promise.resolve()
+  await new Promise<void>((resolve, reject) => {
+    installer.once('spawn', () => {
+      if (win.isDestroyed()) return
+      info = dialog
+        .showMessageBox(win, {
+          type: 'info',
+          title: 'Path of Exile 2',
+          message: '설치 프로그램이 표시될것입니다. 설치 완료 후 게임 시작 버튼을 다시 클릭하세요'
+        })
+        .catch(() => undefined)
+    })
+    installer.on('error', reject)
+    installer.once('exit', () => resolve())
+  })
+  await info
 }
 
 // function poe2ChangeFont(win: BrowserWindow, fontPath: string): void {
