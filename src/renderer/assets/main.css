@@ -81,7 +81,8 @@ button.icon {
 
 button:focus-visible,
 #quit-confirm button:focus,
-#quit-blocked button:focus {
+#quit-blocked button:focus,
+#install-picker button:focus {
   outline: 3px solid var(--focus);
   outline-offset: 2px;
 }
@@ -142,6 +143,63 @@ section {
   margin-top: 20px;
 }
 
+.install-choices {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 620px;
+  margin: 20px auto;
+}
+
+.install-choices button {
+  display: block;
+  min-height: 48px;
+  padding: 10px 14px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.install-choices .hint {
+  display: block;
+  margin-top: 4px;
+  font-size: 13px;
+}
+
+#install-picker {
+  text-align: center;
+}
+
+.notice {
+  max-width: 620px;
+  margin: 14px auto 0;
+  padding: 14px 18px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bar);
+  text-align: left;
+}
+
+.notice p {
+  margin: 0 0 10px;
+  color: var(--text);
+}
+
+.keys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 22px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--muted);
+}
+
+.keys span {
+  margin-right: 6px;
+  color: var(--focus);
+  font-weight: 600;
+}
+
 .hint {
   color: var(--muted);
   margin: 10px 0 0;
@@ -149,6 +207,16 @@ section {
 
 .hint + .choices {
   margin-top: 16px;
+}
+
+table {
+  margin-top: 10px;
+  border-collapse: collapse;
+}
+
+td {
+  padding: 6px 18px 6px 0;
+  border-bottom: 1px solid var(--line);
 }
 
 [hidden] {
