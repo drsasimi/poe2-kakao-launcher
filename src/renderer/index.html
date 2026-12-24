@@ -1,8 +1,8 @@
 <!doctype html>
-<html>
+<html lang="ko">
   <head>
     <meta charset="UTF-8" />
-    <title>Electron</title>
+    <title>POE2 Kakao Launcher</title>
     <!-- https://developer.mozilla.org/en-US/docs/Web/HTTP/CSP -->
     <meta
       http-equiv="Content-Security-Policy"
@@ -13,29 +13,126 @@
   </head>
 
   <body>
-    <div id="app">
-      <img alt="logo" class="logo" src="./assets/electron.svg" />
-      <div class="creator">Powered by electron-vite</div>
-      <div class="text">
-        Build an Electron app with
-        <span class="ts">TypeScript</span>
-      </div>
-      <p class="tip">Please try pressing <code>F12</code> to open the devTool</p>
-      <div class="actions">
-        <div class="action">
-          <a href="https://electron-vite.org/" target="_blank" rel="noreferrer">Documentation</a>
-        </div>
-        <div class="action">
-          <a id="ipcHandler" target="_blank" rel="noreferrer">Send IPC</a>
-        </div>
-      </div>
+    <header id="toolbar" role="toolbar" aria-label="런처 탐색">
+      <button
+        type="button"
+        class="icon"
+        data-action="back"
+        id="back"
+        aria-label="뒤로"
+        title="뒤로 (Alt+←)"
+      >
+        <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <path d="M19 12H5" />
+          <path d="m12 19-7-7 7-7" />
+        </svg>
+      </button>
+      <button type="button" class="icon" data-action="home" aria-label="홈" title="홈 (Alt+Home)">
+        <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <path d="m4 11 8-7 8 7" />
+          <path d="M6 10v10h12V10" />
+          <path d="M10 20v-5h4v5" />
+        </svg>
+      </button>
+      <button
+        type="button"
+        class="icon"
+        data-action="reload"
+        aria-label="새로고침"
+        title="새로고침 (F5)"
+      >
+        <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <path d="M20 12a8 8 0 1 1-2.4-5.7" />
+          <path d="M20 4v5h-5" />
+        </svg>
+      </button>
+      <button type="button" data-action="closePopup" id="close-popup" class="accent" hidden>
+        <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <path d="M6 6l12 12M18 6 6 18" />
+        </svg>
+        창 닫기
+      </button>
+      <span class="spacer"></span>
+      <button
+        type="button"
+        class="icon"
+        data-action="togglePanel"
+        id="settings"
+        aria-label="설정"
+        title="설정"
+      >
+        <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <path d="M4 7h10M18 7h2M4 17h2M10 17h10" />
+          <circle cx="16" cy="7" r="2" />
+          <circle cx="8" cy="17" r="2" />
+        </svg>
+      </button>
+      <button
+        type="button"
+        class="icon"
+        data-action="quit"
+        id="quit"
+        aria-label="종료"
+        title="런처 종료"
+      >
+        <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <path d="M12 3v8" />
+          <path d="M6.3 6.6a8 8 0 1 0 11.4 0" />
+        </svg>
+      </button>
+    </header>
 
-      <ul class="versions">
-        <li class="electron-version"></li>
-        <li class="chrome-version"></li>
-        <li class="node-version"></li>
-      </ul>
-    </div>
+    <main id="panel" hidden>
+      <section>
+        <h2>게임 실행 방식</h2>
+        <div class="choices" role="radiogroup" aria-label="게임 실행 방식">
+          <button type="button" data-client="kakao" role="radio">카카오 (기본)</button>
+          <button type="button" data-client="global" role="radio">글로벌</button>
+          <button type="button" data-client="ask" role="radio">매번 묻기</button>
+        </div>
+        <p class="hint">
+          글로벌은 서울 게이트웨이에서 "버전정보가 맞지 않습니다" 같은 특수한 상황에서만 쓰세요.
+        </p>
+      </section>
+      <button type="button" data-action="togglePanel" class="accent">닫기</button>
+    </main>
+
+    <main id="resting" hidden>
+      <h2>게임 실행 중</h2>
+      <p class="hint">
+        게임이 더 부드럽게 돌도록 런처는 공식 사이트를 닫아 두고 쉬고 있어요. 게임을 끄면 자동으로
+        다시 열려요.
+      </p>
+      <div class="choices">
+        <button type="button" data-action="home">⌂ 지금 홈 열기</button>
+      </div>
+    </main>
+    <main id="error" hidden>
+      <h2 id="error-title">페이지를 불러오지 못했습니다</h2>
+      <p id="error-detail" class="hint"></p>
+      <div class="choices">
+        <button type="button" data-action="retry" class="accent">다시 시도</button>
+        <button type="button" data-action="home">⌂ 홈으로</button>
+      </div>
+    </main>
+    <main id="quit-confirm" hidden>
+      <h2>런처를 종료할까요?</h2>
+      <p class="hint">다시 쓰려면 Steam에서 다시 실행하면 돼요.</p>
+      <div class="choices">
+        <button type="button" data-action="cancelQuit" data-default>취소</button>
+        <button type="button" data-action="confirmQuit" class="accent">종료</button>
+      </div>
+    </main>
+    <main id="quit-blocked" hidden>
+      <h2>지금은 런처를 종료할 수 없어요</h2>
+      <p class="hint">
+        게임 실행이나 게임 설치가 진행 중이에요. 런처를 끄면 게임이나 설치가 같이 멈출 수 있어서
+        막아 두었어요. 게임을 끄거나 설치가 끝난 다음 다시 눌러 주세요.
+      </p>
+      <div class="choices">
+        <button type="button" data-action="cancelQuit" data-default>확인</button>
+      </div>
+    </main>
 
     <script type="module" src="./src/renderer.ts"></script>
   </body>

@@ -3,7 +3,8 @@ import { app, dialog, session, type BrowserWindow } from 'electron'
 import * as fs from 'fs'
 import { spawn, type ChildProcess } from 'child_process'
 import { EventEmitter } from 'events'
-import { getErrorCode, isLaunchActive, poe2Launch } from '../poe2launch'
+import { getErrorCode, isLaunchActive, onGameRunningChange, poe2Launch } from '../poe2launch'
+import type { PreferredClient } from '../settings'
 
 vi.mock('electron', () => ({
   app: { getPath: vi.fn() },
@@ -12,6 +13,7 @@ vi.mock('electron', () => ({
 }))
 
 vi.mock('fs', () => ({
+  readFileSync: vi.fn(),
   promises: {
     readFile: vi.fn(),
     stat: vi.fn(),
@@ -34,6 +36,10 @@ const win = {
 } as unknown as BrowserWindow
 const setupDir = 'C:\\Fake App Data\\poe2-setup-abc123'
 const missing = Object.assign(new Error('Not found'), { code: 'ENOENT' })
+
+function setPreference(preferredClient: PreferredClient): void {
+  vi.mocked(fs.readFileSync).mockReturnValue(JSON.stringify({ preferredClient }))
+}
 
 // 게임을 찾지 못했을 때 뜨는 창에서 '설치 프로그램 실행'을 누른다.
 function chooseInstaller(): void {
@@ -96,6 +102,7 @@ describe('poe2Launch', () => {
     vi.mocked(fs.promises.mkdtemp).mockResolvedValue(setupDir)
     vi.mocked(fs.promises.rm).mockResolvedValue()
     vi.mocked(app.getPath).mockReturnValue('C:\\Fake App Data')
+    setPreference('ask')
     vi.mocked(fs.promises.readFile).mockResolvedValue(JSON.stringify({ installPath }))
     setExistingFiles(executable)
     vi.mocked(fs.promises.readdir).mockRejectedValue(missing)
@@ -132,6 +139,39 @@ describe('poe2Launch', () => {
       [executable, { cwd: installPath, stdio: 'ignore' }]
     ])
     expect(dialog.showMessageBox).toHaveBeenCalledOnce()
+  })
+
+  it.each(['kakao', 'global'] as const)(
+    'launches %s directly without asking',
+    async (preference) => {
+      setPreference(preference)
+
+      await poe2Launch(win, launchUrl)
+
+      expect(dialog.showMessageBox).not.toHaveBeenCalled()
+      expect(vi.mocked(spawn).mock.calls).toEqual([
+        preference === 'kakao'
+          ? [
+              executable,
+              ['--kakao', 'fake token', 'fakeUser'],
+              { cwd: installPath, stdio: 'ignore' }
+            ]
+          : [executable, { cwd: installPath, stdio: 'ignore' }]
+      ])
+    }
+  )
+
+  it('announces when the game starts and stops running', async () => {
+    setPreference('kakao')
+    const listener = vi.fn()
+    const stop = onGameRunningChange(listener)
+
+    await poe2Launch(win, launchUrl)
+    expect(listener.mock.calls).toEqual([[true]])
+
+    child.emit('exit', 0, null)
+    expect(listener.mock.calls).toEqual([[true], [false]])
+    stop()
   })
 
   it('blocks duplicate requests during resolution, client selection, spawn and game lifetime', async () => {
@@ -172,6 +212,7 @@ describe('poe2Launch', () => {
   })
 
   it('reports spawn failure without exposing credentials and releases the lock', async () => {
+    setPreference('kakao')
     vi.mocked(spawn).mockImplementationOnce(() => {
       queueMicrotask(() => child.emit('error', new Error('spawn failed: fake token fakeUser')))
       return child as ChildProcess
@@ -179,8 +220,7 @@ describe('poe2Launch', () => {
 
     await poe2Launch(win, launchUrl)
 
-    expect(dialog.showMessageBox).toHaveBeenCalledTimes(2)
-    expect(dialog.showMessageBox).toHaveBeenLastCalledWith(
+    expect(dialog.showMessageBox).toHaveBeenCalledExactlyOnceWith(
       win,
       expect.objectContaining({ type: 'error', message: expect.stringContaining('실행') })
     )
@@ -358,6 +398,7 @@ describe('poe2Launch', () => {
   })
 
   it('replaces an invalid cache with the known install path found asynchronously', async () => {
+    setPreference('kakao')
     const detected = 'D:\\Kakaogames\\Path of Exile2'
     const detectedExe = `${detected}\\PathOfExile_x64_KG.exe`
     setExistingFiles(detectedExe)
@@ -375,6 +416,7 @@ describe('poe2Launch', () => {
   })
 
   it('caches a fast-scan match and excludes Z: from directory enumeration', async () => {
+    setPreference('kakao')
     const detected = 'Y:\\Games\\Path of Exile2'
     const detectedExe = `${detected}\\PathOfExile_x64_KG.exe`
     setExistingFiles(detectedExe)

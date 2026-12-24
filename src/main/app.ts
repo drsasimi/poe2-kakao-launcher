@@ -1,42 +1,92 @@
-import { app, BrowserWindow } from 'electron'
-import { electronApp, optimizer } from '@electron-toolkit/utils'
+import { app, BrowserWindow, Menu, WebContentsView, nativeTheme } from 'electron'
+import { join } from 'path'
+import { electronApp, is, optimizer } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
 import { isLaunchUrl } from './launchUrl'
-import { poe2Launch } from './poe2launch'
+import { createPopupStack } from './popups'
+import { IDLE_REPAINT_MS, createRepainter, isSteamProton } from './repaint'
+import { onGameRunningChange, poe2Launch } from './poe2launch'
 import type { UpdaterHandlers } from './updater'
+import { loadSettings, updateSettings, type PreferredClient, type Settings } from './settings'
+import {
+  HOME_URL,
+  ZOOM_FACTOR,
+  blockHttp,
+  clearBackHistory,
+  goBackOrHome,
+  isKakaoGamesUrl,
+  isPlainHttp,
+  isReportableLoadFailure,
+  isZoomShortcut,
+  shortcutFor,
+  type NavigationAction
+} from './navigation'
 
-// 팝업은 https 이고 호스트가 kakaogames.com 또는 그 하위 도메인일 때만 연다.
-// 주소 문자열에 'kakaogames.com'이 들어 있기만 한 다른 사이트(예: 쿼리 문자열)는 거부한다.
-function isKakaoGamesUrl(raw: string): boolean {
-  let parsed: URL
+export const TOOLBAR_HEIGHT = 48
+const TOOLBAR_PRELOAD = '../preload/toolbar.cjs'
+// 사이트를 다시 연 뒤 이 시간 안에 또 닫히면 더 열지 않는다.
+const REOPEN_LIMIT_MS = 10_000
+
+export interface LauncherState {
+  preferredClient: PreferredClient
+  panelOpen: boolean
+  error: { kind: 'load' | 'crash'; description: string } | null
+  popupOpen: boolean
+  resting: boolean
+  gameRunning: boolean
+  quitPrompt: 'confirm' | 'blocked' | null
+}
+
+export type ToolbarAction =
+  | NavigationAction
+  | 'retry'
+  | 'togglePanel'
+  | 'setPreferredClient'
+  | 'closePopup'
+  | 'quit'
+  | 'confirmQuit'
+  | 'cancelQuit'
+
+const QUIT_ACTIONS: readonly ToolbarAction[] = ['quit', 'confirmQuit', 'cancelQuit']
+
+const TOOLBAR_ACTIONS: readonly ToolbarAction[] = [
+  'back',
+  'home',
+  'reload',
+  'focusToolbar',
+  'retry',
+  'togglePanel',
+  'setPreferredClient',
+  'closePopup',
+  ...QUIT_ACTIONS
+]
+
+const PREFERRED_CLIENTS: readonly PreferredClient[] = ['kakao', 'global', 'ask']
+
+// 공식 사이트를 옮기거나 다시 여는 조작
+const SITE_ACTIONS: readonly ToolbarAction[] = ['back', 'home', 'reload', 'retry']
+
+export interface WindowOptions {
+  updater?: UpdaterHandlers
+  isLaunchBusy?: () => boolean
+}
+
+function saveSettings(patch: Partial<Omit<Settings, 'schemaVersion'>>): void {
   try {
-    parsed = new URL(raw)
-  } catch {
-    return false
+    updateSettings(patch)
+  } catch (error) {
+    console.warn('Unable to save settings:', error)
   }
-  const host = parsed.hostname.toLowerCase()
-  return (
-    parsed.protocol === 'https:' && (host === 'kakaogames.com' || host.endsWith('.kakaogames.com'))
-  )
 }
 
-// 런처 창에는 주소창이 없어 사용자가 접속한 곳을 확인할 수 없다. 암호화되지 않은 http 페이지로는 이동하지 못하게 한다.
-// 카카오 계정, 본인 확인처럼 kakaogames.com이 아닌 https 페이지로 이동하는 정상 로그인 과정은 막지 않는다.
-function blockHttp(contents: Electron.WebContents): void {
-  const block = (event: Electron.Event, url: string): void => {
-    if (/^http:/i.test(url)) event.preventDefault()
-  }
-  contents.on('will-navigate', block)
-  contents.on('will-redirect', block)
-}
-
-// 팝업과, 팝업이 다시 여는 창에 적용한다.
-function guardPopup(popup: BrowserWindow): void {
-  blockHttp(popup.webContents)
-  popup.webContents.setWindowOpenHandler(({ url }) => ({
-    action: /^http:/i.test(url) ? 'deny' : 'allow'
-  }))
-  popup.webContents.on('did-create-window', guardPopup)
+// 원격 페이지(사이트, 로그인, 본인 확인)를 여는 설정. preload를 붙이지 않는다.
+// 붙이면 페이지의 모든 스크립트가 런처의 환경변수와 IPC에 접근할 수 있다.
+// 사이트, 팝업, 팝업이 여는 창의 sandbox 값은 모두 같아야 한다. 다르면 Electron이 두 창의 연결(opener)을
+// 끊어서, 본인 확인 창이 결과를 로그인 창에 돌려주지 못한다.
+const REMOTE_PREFERENCES: Electron.WebPreferences = {
+  sandbox: true,
+  contextIsolation: true,
+  nodeIntegration: false
 }
 
 // 게임 실행은 메인 화면의 카카오게임즈 페이지가 직접 요청한 것만 받는다.
@@ -48,71 +98,402 @@ function isLaunchAllowed(
   return initiator === contents.mainFrame && isKakaoGamesUrl(contents.getURL())
 }
 
-export function createWindow(onReadyToShow?: () => void): void {
-  // Create the browser window.
+export function createWindow(options: WindowOptions = {}): void {
+  // Proton이 어두운 시스템 테마를 알려주면 카카오 로그인 페이지의 다크 스타일이 일부만 적용돼
+  // 저장된 계정 이름이 배경과 같은 색으로 보일 수 있다. 사이트는 항상 밝은 테마로 보여 준다.
+  nativeTheme.themeSource = 'light'
+  const settings = loadSettings()
+  const state: LauncherState = {
+    preferredClient: settings.preferredClient,
+    panelOpen: false,
+    error: null,
+    popupOpen: false,
+    resting: false,
+    gameRunning: false,
+    quitPrompt: null
+  }
+  let retryUrl: string | null = null
+
   const mainWindow = new BrowserWindow({
     width: 1280,
     height: 800,
     show: false,
     autoHideMenuBar: true,
+    backgroundColor: '#0d0d10',
     ...(process.platform === 'linux' ? { icon } : {}),
     webPreferences: {
-      // 원격 홈페이지를 띄우는 창이라 preload(window.electron)를 붙이지 않는다.
-      // 붙이면 홈페이지의 모든 스크립트가 런처의 환경변수와 IPC에 접근할 수 있다.
+      preload: join(__dirname, TOOLBAR_PRELOAD),
       sandbox: true,
       contextIsolation: true,
-      nodeIntegration: false,
-      // 홈페이지는 너비 1280px 이하에서 게임 시작 버튼이 없는 모바일 레이아웃으로 바뀐다.
-      // 스팀덱(1280x800)에서도 PC 레이아웃이 나오도록 축소해 CSS 너비를 약 1422px로 만든다.
-      zoomFactor: 0.9
+      nodeIntegration: false
     }
   })
 
-  mainWindow.on('ready-to-show', () => {
-    mainWindow.show()
-    onReadyToShow?.()
-  })
+  const createSiteView = (): WebContentsView =>
+    new WebContentsView({ webPreferences: { ...REMOTE_PREFERENCES, zoomFactor: ZOOM_FACTOR } })
+  // 사이트가 스스로 닫히면 새로 만들어 바꾼다(reopenSite).
+  let content = createSiteView()
+  let web = content.webContents
+  const { cookies } = web.session
+  // 쿠키는 평소 조금 뒤에 저장된다. 로그인 직후에 덱이 꺼져도 다시 로그인하지 않게 바로 저장한다.
+  const saveLogin = (): void => {
+    cookies.flushStore().catch((error) => console.warn('Unable to save cookies:', error))
+  }
+  mainWindow.contentView.addChildView(content)
 
-  mainWindow.webContents.setWindowOpenHandler((details) => {
-    if (isKakaoGamesUrl(details.url)) {
-      return {
-        action: 'allow',
-        overrideBrowserWindowOptions: {
-          frame: false,
-          fullscreenable: false,
-          parent: mainWindow,
-          backgroundColor: 'black',
-          webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false }
-        }
-      }
+  const repaint = (): void => {
+    if (!mainWindow.isDestroyed()) mainWindow.webContents.invalidate()
+  }
+  const repainter = createRepainter(repaint)
+  const idleRepaint = isSteamProton(process.env)
+    ? setInterval(() => {
+        if (!state.gameRunning) repaint()
+      }, IDLE_REPAINT_MS)
+    : undefined
+  // 누르기, 글자 입력, 십자키 이동도 화면을 바꾼다. 포인터가 움직이기만 할 때는 제외한다.
+  const onActivity = (_event: Electron.Event, input: Electron.InputEvent): void => {
+    if (!input.type.endsWith('Move')) repainter.request()
+  }
+  const siteArea = (): Electron.Rectangle => {
+    const { width, height } = mainWindow.getContentBounds()
+    return { x: 0, y: TOOLBAR_HEIGHT, width, height: Math.max(0, height - TOOLBAR_HEIGHT) }
+  }
+
+  // 설정창, 종료 확인 같은 런처 화면이 떠 있지 않아 사이트와 팝업이 보이는 상태인지
+  const siteVisible = (): boolean =>
+    !state.panelOpen && state.error === null && !state.resting && state.quitPrompt === null
+
+  const popupWindowOptions: Electron.BrowserWindowConstructorOptions = {
+    webPreferences: REMOTE_PREFERENCES
+  }
+
+  // 페이지는 주소가 바뀔 때 스스로 포커스를 가져간다. 화면에 보이는 쪽이 포커스를 갖도록 바로잡는다.
+  // 그대로 두면 글자가 가려진 페이지로 들어간다.
+  const visiblePage = (): Electron.WebContents => popups.top() ?? web
+  const focusVisible = (): void => {
+    if (mainWindow.isDestroyed()) return
+    const contents = siteVisible() ? visiblePage() : mainWindow.webContents
+    if (!contents.isDestroyed()) contents.focus()
+  }
+  // 툴바를 쓰던 중이었으면 툴바로 돌려준다.
+  let toolbarFocused = false
+  mainWindow.webContents.on('focus', () => (toolbarFocused = true))
+  const keepFocus = (contents: Electron.WebContents): void => {
+    if (siteVisible() && contents === visiblePage()) {
+      toolbarFocused = false
+      return
     }
-    return { action: 'deny' }
+    setImmediate(() => {
+      if (toolbarFocused && !mainWindow.isDestroyed()) mainWindow.webContents.focus()
+      else focusVisible()
+    })
+  }
+
+  const popups = createPopupStack(mainWindow, {
+    area: siteArea,
+    onActivity,
+    onFocus: keepFocus,
+    onInput: (event, input) => {
+      if (input.type === 'keyDown' && input.key === 'Escape') {
+        event.preventDefault()
+        runAction('back')
+      } else onInput(event, input)
+    },
+    // 본인 확인처럼 로그인 창이 새 창을 열고 스스로 닫혀도 새 창은 남아 있어야 한다.
+    onWindowOpen: (url) =>
+      isPlainHttp(url)
+        ? { action: 'deny' }
+        : {
+            action: 'allow',
+            outlivesOpener: true,
+            createWindow: popups.open,
+            overrideBrowserWindowOptions: popupWindowOptions
+          },
+    onChange: () => {
+      if (popups.count() === 0) saveLogin()
+      if (siteVisible()) focusVisible()
+      publish()
+    }
   })
 
-  mainWindow.webContents.on('did-create-window', guardPopup)
-  blockHttp(mainWindow.webContents)
+  const layout = (): void => {
+    content.setBounds(siteArea())
+    popups.layout()
+  }
+  layout()
+  mainWindow.on('resize', layout)
 
-  mainWindow.webContents.on('will-navigate', (event, url) => {
-    if (isLaunchUrl(url)) {
-      // Origin Event Cancel
-      event.preventDefault()
+  const publish = (): void => {
+    if (mainWindow.isDestroyed()) return
+    state.popupOpen = popups.count() > 0
+    // 사이트 화면이 사라진 뒤에도 설정과 종료는 쓸 수 있어야 한다.
+    if (!web.isDestroyed()) content.setVisible(siteVisible())
+    popups.setVisible(siteVisible())
+    mainWindow.webContents.send('launcher:state', state)
+    repainter.request()
+  }
 
-      if (!isLaunchAllowed(mainWindow.webContents, event.initiator)) {
-        console.log('Ignored a launch request from an unverified page')
+  const load = (url: string): void => {
+    // 실패는 did-fail-load에서 화면으로 알린다.
+    if (!web.isDestroyed()) web.loadURL(url).catch(() => undefined)
+  }
+
+  const wake = (): void => {
+    state.resting = false
+    state.panelOpen = false
+    if (web.isDestroyed()) return
+    state.error = null
+    web
+      .loadURL(HOME_URL)
+      .then(() => clearBackHistory(web))
+      .catch(() => undefined)
+  }
+
+  // 런처가 Steam에 등록된 프로세스라서 게임 중에 끄면 게임도 함께 정리될 수 있다.
+  const launchBusy = (): boolean => state.gameRunning || (options.isLaunchBusy?.() ?? false)
+
+  const runAction = (action: ToolbarAction, value?: unknown): void => {
+    // 종료 확인 중에는 다른 조작이 확인 화면만 닫는다. 설정 버튼은 바로 설정창으로 넘어간다.
+    if (state.quitPrompt !== null && !QUIT_ACTIONS.includes(action)) {
+      state.quitPrompt = null
+      if (action !== 'togglePanel') {
+        publish()
         return
       }
-
-      void poe2Launch(mainWindow, url)
     }
+    // 설정창에서 뒤로나 창 닫기를 누르면 설정창만 닫고, 뒤에 있는 사이트와 로그인 창은 그대로 둔다.
+    if (state.panelOpen && (action === 'back' || action === 'closePopup')) {
+      state.panelOpen = false
+      publish()
+      return
+    }
+    // 게임 중 쉬는 동안에도 사용자가 탐색을 요청하면 공식 사이트를 다시 연다.
+    // 사이트 화면이 사라졌으면 옮길 곳이 없으므로 안내만 다시 보여 준다.
+    if ((state.resting || web.isDestroyed()) && SITE_ACTIONS.includes(action)) {
+      wake()
+      publish()
+      return
+    }
+    switch (action) {
+      case 'quit':
+        state.panelOpen = false
+        state.quitPrompt = launchBusy() ? 'blocked' : 'confirm'
+        break
+      case 'confirmQuit':
+        if (state.quitPrompt !== 'confirm') break
+        if (launchBusy()) {
+          state.quitPrompt = 'blocked'
+          break
+        }
+        popups.closeAll()
+        app.quit()
+        return
+      case 'cancelQuit':
+        state.quitPrompt = null
+        break
+      case 'back':
+        if (popups.closeTop()) break
+        state.error = null
+        goBackOrHome(web)
+        break
+      case 'closePopup':
+        popups.closeTop()
+        break
+      case 'home':
+        state.panelOpen = false
+        state.error = null
+        popups.closeAll()
+        load(HOME_URL)
+        break
+      case 'reload':
+      case 'retry':
+        state.panelOpen = false
+        if (state.error && retryUrl) {
+          state.error = null
+          load(retryUrl)
+        } else {
+          state.error = null
+          // 지금 보이는 페이지를 새로 고친다. 팝업을 연 사이트를 새로 고치면 로그인 결과를 받을 곳이 사라진다.
+          visiblePage().reload()
+        }
+        break
+      case 'focusToolbar':
+        mainWindow.webContents.focus()
+        break
+      case 'togglePanel':
+        state.panelOpen = !state.panelOpen
+        break
+      case 'setPreferredClient':
+        if (PREFERRED_CLIENTS.includes(value as PreferredClient)) {
+          state.preferredClient = value as PreferredClient
+          saveSettings({ preferredClient: state.preferredClient })
+        }
+        break
+    }
+    publish()
+  }
+
+  mainWindow.webContents.ipc.handle(
+    'launcher:action',
+    (_event, action: unknown, value: unknown) => {
+      if (TOOLBAR_ACTIONS.includes(action as ToolbarAction)) {
+        runAction(action as ToolbarAction, value)
+      }
+    }
+  )
+  mainWindow.webContents.ipc.handle('launcher:get-state', () => {
+    return state
+  })
+  const onInput = (event: Electron.Event, input: Electron.Input): void => {
+    if (isZoomShortcut(input)) {
+      event.preventDefault()
+      return
+    }
+    const action = shortcutFor(input)
+    if (action) {
+      event.preventDefault()
+      runAction(action)
+    }
+  }
+  mainWindow.webContents.on('before-input-event', onInput)
+  // 사이트가 window.close()를 부르거나 팝업이 사이트를 닫으면 화면이 사라진다. 새 화면을 만들어 홈을 다시 연다.
+  let reopenedAt = -Infinity
+  const onSiteClosed = (): void => {
+    if (mainWindow.isDestroyed()) return
+    popups.closeAll()
+    // 닫히는 처리가 끝난 뒤에 새 화면을 만든다.
+    setImmediate(reopenSite)
+  }
+  const reopenSite = (): void => {
+    if (mainWindow.isDestroyed()) return
+    mainWindow.contentView.removeChildView(content)
+    // 열자마자 다시 닫히면 되풀이하지 않고 할 일을 알린다.
+    if (performance.now() - reopenedAt < REOPEN_LIMIT_MS) {
+      state.error = { kind: 'crash', description: '런처를 껐다가 다시 켜 주세요.' }
+      publish()
+      return
+    }
+    reopenedAt = performance.now()
+    content = createSiteView()
+    web = content.webContents
+    // 팝업이 있으면 그 아래에 놓는다.
+    mainWindow.contentView.addChildView(content, 0)
+    watchSite()
+    layout()
+    state.error = null
+    retryUrl = null
+    load(state.resting ? 'about:blank' : HOME_URL)
+    publish()
+    if (siteVisible()) focusVisible()
+  }
+
+  const watchSite = (): void => {
+    web.on('before-input-event', onInput)
+    // Ctrl+휠 등으로 배율이 바뀌면 모바일 레이아웃으로 넘어갈 수 있어 다시 90%로 되돌린다.
+    web.on('zoom-changed', () => web.setZoomFactor(ZOOM_FACTOR))
+
+    web.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
+      if (!isReportableLoadFailure(errorCode, isMainFrame)) return
+      retryUrl = validatedURL || retryUrl
+      state.error = { kind: 'load', description: errorDescription }
+      publish()
+    })
+    web.on('render-process-gone', (_event, details) => {
+      if (details.reason === 'clean-exit') return
+      retryUrl = web.getURL() || HOME_URL
+      state.error = { kind: 'crash', description: details.reason }
+      // 같은 주소의 팝업은 사이트와 함께 죽는다. 남겨 두면 다시 시도한 뒤에 빈 화면으로 사이트를 가린다.
+      popups.closeAll()
+      publish()
+    })
+    web.once('destroyed', onSiteClosed)
+    web.on('did-navigate', () => {
+      // 로그인이 끝나면 페이지가 바뀌거나 로그인 창이 닫힌다.
+      saveLogin()
+      web.setZoomFactor(ZOOM_FACTOR)
+      state.error = null
+      retryUrl = null
+      publish()
+    })
+    web.on('did-navigate-in-page', publish)
+
+    web.on('focus', () => keepFocus(web))
+    web.on('content-bounds-updated', (event) => event.preventDefault())
+    web.on('input-event', onActivity)
+
+    web.setWindowOpenHandler((details) => {
+      if (isKakaoGamesUrl(details.url)) {
+        return {
+          action: 'allow',
+          createWindow: popups.open,
+          overrideBrowserWindowOptions: popupWindowOptions
+        }
+      }
+      return { action: 'deny' }
+    })
+
+    blockHttp(web)
+    web.on('will-navigate', (event, url) => {
+      if (isLaunchUrl(url)) {
+        // Origin Event Cancel
+        event.preventDefault()
+
+        if (!isLaunchAllowed(web, event.initiator)) {
+          console.log('Ignored a launch request from an unverified page')
+          return
+        }
+
+        void poe2Launch(mainWindow, url)
+      }
+    })
+  }
+  watchSite()
+
+  mainWindow.webContents.on('input-event', onActivity)
+  mainWindow.on('focus', repainter.request)
+
+  // Proton에서는 이 신호가 두 번 올 수 있다. 두 번째에 창을 다시 앞으로 띄우거나 업데이트를 또 확인하지 않는다.
+  mainWindow.once('ready-to-show', () => {
+    mainWindow.show()
+    options.updater?.onReadyToShow()
   })
 
-  // HMR for renderer base on electron-vite cli.
-  // Load the remote URL for development or the local html file for production.
-  // 루트(/)는 게임 시작 버튼이 없는 poe2.kakaogames.com 으로 리다이렉트되므로 /main 으로 직접 진입
-  mainWindow.loadURL('https://pathofexile2.kakaogames.com/main')
+  // 게임이 실행되는 동안 공식 사이트를 비워 런처가 CPU·메모리를 쓰지 않게 하고, 게임이 끝나면 다시 연다.
+  const stopWatchingGame = onGameRunningChange((running) => {
+    state.gameRunning = running
+    if (running) {
+      state.resting = true
+      state.panelOpen = false
+      if (state.quitPrompt === 'confirm') state.quitPrompt = 'blocked'
+      popups.closeAll()
+      load('about:blank')
+    } else {
+      // 게임이 끝났으니 '지금은 종료할 수 없어요' 안내도 함께 치운다.
+      if (state.quitPrompt === 'blocked') state.quitPrompt = null
+      if (state.resting) wake()
+    }
+    publish()
+  })
+
+  mainWindow.on('closed', () => {
+    stopWatchingGame()
+    repainter.stop()
+    clearInterval(idleRepaint)
+    popups.closeAll()
+    if (!web.isDestroyed()) web.close()
+  })
+
+  if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
+    void mainWindow.loadURL(process.env['ELECTRON_RENDERER_URL'])
+  } else {
+    void mainWindow.loadFile(join(__dirname, '../renderer/index.html'))
+  }
+  load(HOME_URL)
 }
 
-export function initializeApp(updater?: UpdaterHandlers): void {
+export function initializeApp(updater?: UpdaterHandlers, isLaunchBusy?: () => boolean): void {
+  const openWindow = (): void => createWindow({ updater, isLaunchBusy })
+
   // This method will be called when Electron has finished
   // initialization and is ready to create browser windows.
   // Some APIs can only be used after this event occurs.
@@ -127,12 +508,15 @@ export function initializeApp(updater?: UpdaterHandlers): void {
       optimizer.watchWindowShortcuts(window)
     })
 
-    createWindow(updater?.onReadyToShow)
+    // 기본 메뉴의 단축키(Ctrl+W 등)가 종료 확인 없이 런처를 닫지 않게 한다. 복사와 붙여넣기는 메뉴 없이도 된다.
+    if (process.platform !== 'darwin') Menu.setApplicationMenu(null)
+
+    openWindow()
 
     app.on('activate', function () {
       // On macOS it's common to re-create a window in the app when the
       // dock icon is clicked and there are no other windows open.
-      if (BrowserWindow.getAllWindows().length === 0) createWindow(updater?.onReadyToShow)
+      if (BrowserWindow.getAllWindows().length === 0) openWindow()
     })
   })
 
