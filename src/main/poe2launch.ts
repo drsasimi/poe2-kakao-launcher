@@ -1,8 +1,8 @@
-import { app, BrowserWindow, dialog } from 'electron'
+import { app, BrowserWindow, dialog, session } from 'electron'
 import * as fs from 'fs'
 import { spawn } from 'child_process'
+import { once } from 'events'
 import * as path from 'path'
-import { download, CancelError } from 'electron-dl'
 
 const POE2_INSTALL_PATH_CONFIG = 'poe2-install-path.json'
 const POE2_DRIVE_LETTERS = 'CDEFGHIJKLMNOPQRSTUVWXYZ'.split('')
@@ -28,10 +28,10 @@ export async function poe2Launch(win: BrowserWindow, url: string): Promise<void>
 
   // '|' Split
   const [gameCode, gameStatus, execute, token, userCode] = unescapedUrl.split('|')
-  console.log('Game Code:', gameCode)
-  console.log('Game Status:', gameStatus)
-  console.log('Execute:', execute)
-  // 실행 토큰과 userCode는 로그로 남기지 않는다. 있는지만 기록한다.
+  // 실행 토큰과 userCode는 로그로 남기지 않는다. 형식이 바뀌면 다른 칸에 들어올 수도 있어 모두 있는지만 기록한다.
+  console.log('Game Code:', gameCode ? 'present' : 'missing')
+  console.log('Game Status:', gameStatus ? 'present' : 'missing')
+  console.log('Execute:', execute ? 'present' : 'missing')
   console.log('Token:', token ? 'present' : 'missing')
   console.log('User Code:', userCode ? 'present' : 'missing')
 
@@ -39,7 +39,8 @@ export async function poe2Launch(win: BrowserWindow, url: string): Promise<void>
   const gamePath = await resolvePoe2InstallPath(win, executeKakao64)
 
   if (gamePath) {
-    dialog
+    // 기다리지 않으면 아래에서 난 오류가 처리되지 않은 채 토큰과 함께 출력될 수 있다.
+    await dialog
       .showMessageBox(win, {
         type: 'question',
         buttons: [executeKakao64, `${executeKakao64} (글로벌 버전)`],
@@ -47,21 +48,22 @@ export async function poe2Launch(win: BrowserWindow, url: string): Promise<void>
         title: 'Path of Exile 2',
         message: '어떤 클라이언트로 실행할까요?'
       })
-      .then((response) => {
+      .then(async (response) => {
         if (response.response === 0) {
-          spawn(`${path.win32.join(gamePath, executeKakao64)}`, ['--kakao', token, userCode], {
-            cwd: gamePath
-          }).on('error', (error) => {
-            // error.message에는 실행 파일 경로만 들어가고 인자(토큰)는 들어가지 않는다.
-            console.error('Game launch failed:', error.message)
-          })
+          if (!isLaunchValue(token) || !isLaunchValue(userCode)) {
+            throw new Error('Invalid launch request')
+          }
+          const game = spawn(
+            `${path.win32.join(gamePath, executeKakao64)}`,
+            ['--kakao', token, userCode],
+            { cwd: gamePath }
+          )
+          // 실행하지 못하면 여기서 오류가 난다.
+          await once(game, 'spawn')
         }
         if (response.response === 1) {
-          spawn(`${path.win32.join(gamePath, executeKakao64)}`, {
-            cwd: gamePath
-          }).on('error', (error) => {
-            console.error('Game launch failed:', error.message)
-          })
+          const game = spawn(`${path.win32.join(gamePath, executeKakao64)}`, { cwd: gamePath })
+          await once(game, 'spawn')
         }
         // if (response.response === 2) {
         //   // 폰트 선택창 표시
@@ -90,6 +92,18 @@ export async function poe2Launch(win: BrowserWindow, url: string): Promise<void>
   }
 }
 
+// 실행 인자로 넘길 수 있는 값인지 확인한다. 비어 있거나 제어 문자가 있으면 정상적인 실행 요청이 아니다.
+function isLaunchValue(value: string | undefined): value is string {
+  // eslint-disable-next-line no-control-regex
+  return Boolean(value) && !/[\u0000-\u001f\u007f]/.test(value as string)
+}
+
+// 오류 문구에는 실행 인자나 주소가 들어갈 수 있으므로 로그에는 오류 종류만 남긴다.
+export function getErrorCode(error: unknown): string {
+  if (!(error instanceof Error)) return 'unknown error'
+  return 'code' in error && typeof error.code === 'string' ? error.code : error.name
+}
+
 async function resolvePoe2InstallPath(win: BrowserWindow, execute: string): Promise<string | null> {
   const gamePath = findPoe2InstallPath(execute)
 
@@ -112,6 +126,15 @@ async function resolvePoe2InstallPath(win: BrowserWindow, execute: string): Prom
   }
 
   if (response.response === 1) {
+    if (setupRunning) {
+      await dialog.showMessageBox(win, {
+        type: 'info',
+        title: 'Path of Exile 2',
+        message: '설치 파일을 이미 내려받고 있습니다. 잠시만 기다려 주세요.'
+      })
+      return null
+    }
+    setupRunning = true
     try {
       await poe2Setup(win)
       dialog.showMessageBox(win, {
@@ -125,6 +148,8 @@ async function resolvePoe2InstallPath(win: BrowserWindow, execute: string): Prom
         title: 'Path of Exile 2',
         message: '설치 중 오류가 발생했습니다. 다시 시도해주세요\n\n' + getErrorMessage(error)
       })
+    } finally {
+      setupRunning = false
     }
   }
 
@@ -283,6 +308,87 @@ async function selectPoe2InstallPath(win: BrowserWindow, execute: string): Promi
   return installPath
 }
 
+const SETUP_DIR_PREFIX = 'poe2-setup-'
+// 이 시간 동안 받은 양이 늘지 않으면 다운로드를 포기한다.
+const SETUP_STALL_MS = 60_000
+let setupRunning = false
+
+// 지난번에 받은 설치 파일을 지운다. 아직 실행 중이라 지우지 못한 폴더는 다음에 지운다.
+async function removeOldSetupDirs(tempRoot: string): Promise<void> {
+  const entries = await fs.promises.readdir(tempRoot, { withFileTypes: true }).catch(() => [])
+  for (const entry of entries) {
+    // mkdtemp가 만든 이름(접두사 뒤 6자)의 폴더만 지운다.
+    if (!entry.isDirectory() || !/^poe2-setup-[A-Za-z0-9]{6}$/.test(entry.name)) continue
+    await fs.promises
+      .rm(path.join(tempRoot, entry.name), { recursive: true, force: true })
+      .catch(() => undefined)
+  }
+}
+
+// 홈페이지와 분리된 세션에서 받는다. 같은 세션에서 받으면 그사이 다른 페이지가 시작한 다운로드가
+// 설치 파일 대신 저장되고 실행될 수 있다.
+function downloadSetup(win: BrowserWindow, url: string, savePath: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const setupSession = session.fromPartition(`poe2-setup-${Date.now()}`)
+    let item: Electron.DownloadItem | undefined
+    let received = 0
+    let finished = false
+
+    const finish = (error?: Error): void => {
+      if (finished) return
+      finished = true
+      clearTimeout(stallTimer)
+      if (!win.isDestroyed()) win.setProgressBar(-1)
+      if (error) reject(error)
+      else resolve()
+    }
+    // 서버가 응답하지 않으면 will-download도 오지 않으므로 요청할 때부터 시간을 잰다.
+    const onStall = (): void => {
+      finish(new Error('설치 파일 서버가 응답하지 않습니다.'))
+      item?.cancel()
+    }
+    let stallTimer = setTimeout(onStall, SETUP_STALL_MS)
+
+    setupSession.on('will-download', (event, downloadItem) => {
+      // 이미 포기한 뒤에 늦게 시작된 다운로드는 받지 않는다.
+      if (finished) {
+        event.preventDefault()
+        return
+      }
+      // 도중에 암호화되지 않은 주소로 넘겨지면 파일이 바뀔 수 있으므로 실행할 파일로 받지 않는다.
+      if (!downloadItem.getURLChain().every((link) => link.startsWith('https://'))) {
+        event.preventDefault()
+        finish(new Error('설치 파일 주소가 안전하지 않습니다.'))
+        return
+      }
+      item = downloadItem
+      item.setSavePath(savePath)
+      item.on('updated', (_updated, state) => {
+        // 연결이 끊기면 done이 오지 않고 이 상태로 멈춰 있으므로 직접 끝낸다.
+        if (state === 'interrupted') {
+          downloadItem.cancel()
+          return
+        }
+        if (downloadItem.getReceivedBytes() > received) {
+          received = downloadItem.getReceivedBytes()
+          clearTimeout(stallTimer)
+          stallTimer = setTimeout(onStall, SETUP_STALL_MS)
+        }
+        const total = downloadItem.getTotalBytes()
+        if (!win.isDestroyed() && total) win.setProgressBar(received / total)
+      })
+      item.once('done', (_done, state) => {
+        finish(
+          state === 'completed'
+            ? undefined
+            : new Error('설치 파일을 내려받지 못했습니다. 인터넷 연결을 확인해 주세요.')
+        )
+      })
+    })
+    setupSession.downloadURL(url)
+  })
+}
+
 async function poe2Setup(win: BrowserWindow): Promise<void> {
   // 다음 주소에서 클라이언트 설치파일 다운로드
   // https://patch.poe2.kakaogames.com/kg_live/Game/poe2/Install/PathOfExile2_Setup.exe
@@ -294,27 +400,24 @@ async function poe2Setup(win: BrowserWindow): Promise<void> {
   if (!fs.existsSync(tempRoot)) {
     fs.mkdirSync(tempRoot, { recursive: true })
   }
-  const targetDir = await fs.promises.mkdtemp(path.join(tempRoot, 'poe2-setup-'))
+  await removeOldSetupDirs(tempRoot)
+  const targetDir = await fs.promises.mkdtemp(path.join(tempRoot, SETUP_DIR_PREFIX))
   console.log('Target Directory:', targetDir)
 
   try {
-    await download(win, url, {
-      directory: targetDir,
-      filename: 'PathOfExile2_Setup.exe'
-    })
+    const setupPath = path.join(targetDir, 'PathOfExile2_Setup.exe')
+    await downloadSetup(win, url, setupPath)
 
     // 다운로드 완료 후 실행
-    const setupPath = path.join(targetDir, 'PathOfExile2_Setup.exe')
     console.log('Setup Path:', setupPath)
-    spawn(setupPath).on('error', (error) => {
-      console.error('Setup launch failed:', error.message)
-    })
+    await once(spawn(setupPath), 'spawn')
   } catch (error) {
-    if (error instanceof CancelError) {
-      console.log('Download is canceled')
-    } else {
-      console.error('Download error:', error)
-    }
+    console.error('Setup error:', error)
+    // 이번에 만든 폴더만 지운다. 지우지 못해도 다음 설치에는 영향이 없다.
+    // 취소 직후에는 파일이 아직 열려 있을 수 있어 몇 번 다시 시도한다.
+    await fs.promises
+      .rm(targetDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+      .catch(() => undefined)
 
     throw error
   }
