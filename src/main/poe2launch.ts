@@ -3,6 +3,7 @@ import * as fs from 'fs'
 import { spawn, type ChildProcess } from 'child_process'
 import * as path from 'path'
 import { parseLaunchUrl } from './launchUrl'
+import { loadSettings } from './settings'
 
 const POE2_INSTALL_PATH_CONFIG = 'poe2-install-path.json'
 const POE2_DRIVE_LETTERS = 'CDEFGHIJKLMNOPQRSTUVWXYZ'.split('')
@@ -27,6 +28,18 @@ let launchState: LaunchState = 'idle'
 
 export function isLaunchActive(): boolean {
   return launchState === 'resolving' || launchState === 'launching' || launchState === 'spawned'
+}
+
+type GameRunningListener = (running: boolean) => void
+const gameRunningListeners = new Set<GameRunningListener>()
+
+export function onGameRunningChange(listener: GameRunningListener): () => void {
+  gameRunningListeners.add(listener)
+  return () => gameRunningListeners.delete(listener)
+}
+
+function notifyGameRunning(running: boolean): void {
+  gameRunningListeners.forEach((listener) => listener(running))
 }
 
 class LaunchFailure extends Error {}
@@ -58,25 +71,30 @@ export async function poe2Launch(win: BrowserWindow, url: string): Promise<void>
     console.log('User Code:', userCode ? 'present' : 'missing')
 
     const executeKakao64 = 'PathOfExile_x64_KG.exe'
+    let client = loadSettings().preferredClient
     const gamePath = await resolvePoe2InstallPath(win, executeKakao64)
     if (!gamePath) {
       launchState = 'cancelled'
       return
     }
 
-    const { response } = await dialog.showMessageBox(win, {
-      type: 'question',
-      buttons: [executeKakao64, `${executeKakao64} (글로벌 버전)`],
-      defaultId: 0,
-      title: 'Path of Exile 2',
-      message: '어떤 클라이언트로 실행할까요?'
-    })
-    if (response !== 0 && response !== 1) {
-      launchState = 'cancelled'
-      return
+    if (client === 'ask') {
+      const response = await dialog.showMessageBox(win, {
+        type: 'question',
+        buttons: [executeKakao64, `${executeKakao64} (글로벌 버전)`],
+        defaultId: 0,
+        title: 'Path of Exile 2',
+        message: '어떤 클라이언트로 실행할까요?'
+      })
+      if (response.response === 0) client = 'kakao'
+      else if (response.response === 1) client = 'global'
+      else {
+        launchState = 'cancelled'
+        return
+      }
     }
 
-    if (response === 0 && (!isLaunchValue(token) || !isLaunchValue(userCode))) {
+    if (client === 'kakao' && (!isLaunchValue(token) || !isLaunchValue(userCode))) {
       throw new LaunchFailure(LAUNCH_REQUEST_FAILURE)
     }
 
@@ -84,7 +102,7 @@ export async function poe2Launch(win: BrowserWindow, url: string): Promise<void>
     const exe = path.win32.join(gamePath, executeKakao64)
     // 게임 출력은 읽지 않으므로 파이프를 만들지 않는다. 읽지 않는 파이프가 차면 게임이 멈출 수 있다.
     const child =
-      response === 0
+      client === 'kakao'
         ? spawn(exe, ['--kakao', token, userCode], { cwd: gamePath, stdio: 'ignore' })
         : spawn(exe, { cwd: gamePath, stdio: 'ignore' })
     await observeGameProcess(win, child)
@@ -106,12 +124,14 @@ function observeGameProcess(win: BrowserWindow, child: ChildProcess): Promise<vo
       if (finished) return
       spawned = true
       launchState = 'spawned'
+      notifyGameRunning(true)
       resolve()
     })
     child.on('error', () => {
       if (finished) return
       finished = true
       if (spawned) {
+        notifyGameRunning(false)
         void reportLaunchFailure(win, GAME_LAUNCH_FAILURE)
       } else {
         reject(new LaunchFailure(GAME_LAUNCH_FAILURE))
@@ -121,6 +141,7 @@ function observeGameProcess(win: BrowserWindow, child: ChildProcess): Promise<vo
       if (finished) return
       finished = true
       launchState = 'idle'
+      if (spawned) notifyGameRunning(false)
       resolve()
     })
   })
