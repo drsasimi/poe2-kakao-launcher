@@ -94,6 +94,45 @@
           글로벌은 서울 게이트웨이에서 "버전정보가 맞지 않습니다" 같은 특수한 상황에서만 쓰세요.
         </p>
       </section>
+      <section>
+        <h2>게임패드 조작</h2>
+        <p class="hint">
+          스팀덱 버튼으로 바로 조작할 수 있어요. 게임이 실행 중이거나 런처 창이 앞에 없으면 반응하지
+          않아요. 사이트 안의 버튼은 트랙패드나 터치로 눌러 주세요.
+        </p>
+        <table>
+          <tr>
+            <td>뒤로 (설정창·팝업이면 닫기)</td>
+            <td>B</td>
+            <td>Alt + ←</td>
+          </tr>
+          <tr>
+            <td>홈</td>
+            <td>Y</td>
+            <td>Alt + Home</td>
+          </tr>
+          <tr>
+            <td>새로고침</td>
+            <td>View (화면 왼쪽 위 작은 버튼)</td>
+            <td>F5</td>
+          </tr>
+          <tr>
+            <td>툴바 버튼 사이 이동</td>
+            <td>십자키</td>
+            <td>F6, 방향키</td>
+          </tr>
+          <tr>
+            <td>선택한 버튼 누르기</td>
+            <td>A</td>
+            <td>Enter</td>
+          </tr>
+          <tr>
+            <td>런처 종료</td>
+            <td>툴바 오른쪽 끝 전원 버튼 → 종료</td>
+            <td></td>
+          </tr>
+        </table>
+      </section>
       <button type="button" data-action="togglePanel" class="accent">닫기</button>
     </main>
 
@@ -132,6 +171,18 @@
       <div class="choices">
         <button type="button" data-action="cancelQuit" data-default>확인</button>
       </div>
+    </main>
+    <main id="install-picker" hidden>
+      <h2>게임 설치 경로 선택</h2>
+      <div class="notice">
+        <p>게임 설치 경로를 찾지 못했어요. 실행할 경로를 선택해 주세요.</p>
+        <ul class="keys">
+          <li><span>이동</span> 십자키 / 방향키</li>
+          <li><span>선택</span> A / Enter</li>
+          <li><span>취소</span> B / Esc</li>
+        </ul>
+      </div>
+      <div id="install-choices" class="install-choices"></div>
     </main>
 
     <script type="module" src="./src/renderer.ts"></script>

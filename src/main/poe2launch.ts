@@ -47,7 +47,23 @@ class LaunchFailure extends Error {}
 const GAME_LAUNCH_FAILURE = '게임 실행에 실패했습니다. 설치 경로를 확인하고 다시 시도해주세요.'
 const LAUNCH_REQUEST_FAILURE = '게임을 실행하지 못했습니다. 게임 시작 버튼을 다시 눌러 주세요.'
 
-export async function poe2Launch(win: BrowserWindow, url: string): Promise<void> {
+export interface InstallCandidate {
+  installPath: string
+  steamItem: string
+  displayPath: string
+}
+
+export type InstallChoice =
+  | { kind: 'candidate'; installPath: string }
+  | { kind: 'setup' | 'manual' | 'cancel' }
+
+export type ChooseInstall = (candidates: InstallCandidate[]) => Promise<InstallChoice>
+
+export async function poe2Launch(
+  win: BrowserWindow,
+  url: string,
+  chooseInstall: ChooseInstall
+): Promise<void> {
   if (isLaunchActive()) {
     // 설치 파일은 받는 데 오래 걸리므로, 그동안 다시 누르면 기다려 달라고 알린다.
     if (setupDownloading) {
@@ -72,7 +88,7 @@ export async function poe2Launch(win: BrowserWindow, url: string): Promise<void>
 
     const executeKakao64 = 'PathOfExile_x64_KG.exe'
     let client = loadSettings().preferredClient
-    const gamePath = await resolvePoe2InstallPath(win, executeKakao64)
+    const gamePath = await resolvePoe2InstallPath(win, executeKakao64, chooseInstall)
     if (!gamePath) {
       launchState = 'cancelled'
       return
@@ -170,32 +186,69 @@ export function getErrorCode(error: unknown): string {
   return 'code' in error && typeof error.code === 'string' ? error.code : error.name
 }
 
-async function resolvePoe2InstallPath(win: BrowserWindow, execute: string): Promise<string | null> {
+async function resolvePoe2InstallPath(
+  win: BrowserWindow,
+  execute: string,
+  chooseInstall: ChooseInstall
+): Promise<string | null> {
   const gamePath = await findPoe2InstallPath(execute)
 
   if (gamePath) {
     return gamePath
   }
 
-  const response = await dialog.showMessageBox(win, {
-    type: 'question',
-    buttons: ['실행 파일 선택', '설치 프로그램 실행', '취소'],
-    defaultId: 0,
-    cancelId: 2,
-    title: 'Path of Exile 2',
-    message: 'Path of Exile 2 설치 경로를 찾지 못했습니다.',
-    detail: `${execute} 파일을 직접 선택하면 다음 실행부터 해당 경로를 사용합니다.`
-  })
-
-  if (response.response === 0) {
+  const choice = await chooseInstall(await findOtherPrefixInstalls(execute))
+  if (choice.kind === 'candidate') {
+    if (!(await isPoe2InstallPath(choice.installPath, execute))) {
+      throw new LaunchFailure('선택한 실행 파일을 확인할 수 없습니다.')
+    }
+    await saveCachedPoe2InstallPath(choice.installPath)
+    return choice.installPath
+  }
+  if (choice.kind === 'manual') {
     return selectPoe2InstallPath(win, execute)
   }
-
-  if (response.response === 1) {
+  if (choice.kind === 'setup') {
     await poe2Setup(win)
   }
 
   return null
+}
+
+async function findOtherPrefixInstalls(execute: string): Promise<InstallCandidate[]> {
+  const compatPath = process.env.STEAM_COMPAT_DATA_PATH
+  if (!compatPath || !path.posix.isAbsolute(compatPath)) return []
+  const ownPrefix = path.posix.normalize(compatPath)
+  const parent = path.posix.dirname(ownPrefix)
+  if (path.posix.basename(parent) !== 'compatdata') return []
+  const root = path.win32.join('Z:\\', parent)
+  const ownItem = path.posix.basename(ownPrefix)
+  let entries: fs.Dirent[]
+  try {
+    entries = await fs.promises.readdir(root, { withFileTypes: true })
+  } catch {
+    return []
+  }
+
+  const candidates: InstallCandidate[] = []
+  const seen = new Set<string>()
+  for (const entry of entries) {
+    // 저장소를 옮기며 바로가기(symlink)로 바꾼 prefix도 있으므로 실제 파일 확인은 isPoe2InstallPath에 맡긴다.
+    const folder = entry.isDirectory() || entry.isSymbolicLink()
+    if (!folder || !/^\d+$/.test(entry.name) || entry.name === ownItem) continue
+    for (const suffix of POE2_INSTALL_PATH_SUFFIXES) {
+      const installPath = path.win32.join(root, entry.name, 'pfx', 'drive_c', suffix)
+      const key = installPath.toLowerCase()
+      if (seen.has(key) || !(await isPoe2InstallPath(installPath, execute))) continue
+      seen.add(key)
+      candidates.push({
+        installPath,
+        steamItem: entry.name,
+        displayPath: path.win32.join('C:\\', suffix)
+      })
+    }
+  }
+  return candidates
 }
 
 async function findPoe2InstallPath(execute: string): Promise<string | null> {
