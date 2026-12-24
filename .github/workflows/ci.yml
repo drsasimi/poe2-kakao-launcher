@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check-and-build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: yarn
+
+      - name: Install
+        run: yarn install --frozen-lockfile
+
+      - name: Typecheck
+        run: yarn typecheck
+
+      - name: Lint (no fix)
+        run: yarn lint:check
+
+      - name: Unit tests
+        run: yarn test
+
+      # 배포는 하지 않는다. 배포는 release.yml이 태그에서만 한다.
+      - name: Build installer (no publish)
+        run: |
+          yarn electron-vite build
+          yarn electron-builder --win --publish never
+
+      # 스팀덱에서 바로 시험해 볼 수 있게 이 실행의 결과물로만 남긴다.
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: installer
+          path: dist/*-setup.exe
+          if-no-files-found: error
+          retention-days: 14
