@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, WebContentsView, nativeTheme } from 'electron'
+import { app, BrowserWindow, Menu, WebContentsView, dialog, nativeTheme } from 'electron'
 import { join } from 'path'
 import { randomUUID } from 'crypto'
 import { electronApp, is, optimizer } from '@electron-toolkit/utils'
@@ -13,7 +13,7 @@ import {
   type InstallChoice
 } from './poe2launch'
 import type { InstallPromptRow } from '../preload/index.d'
-import type { UpdaterHandlers } from './updater'
+import type { UpdaterHandlers, UpdateStatus } from './updater'
 import { loadSettings, updateSettings, type PreferredClient, type Settings } from './settings'
 import {
   HOME_URL,
@@ -38,6 +38,10 @@ export interface LauncherState {
   preferredClient: PreferredClient
   panelOpen: boolean
   error: { kind: 'load' | 'crash'; description: string } | null
+  updateReady: boolean
+  updateAvailable: boolean
+  appVersion: string
+  update: UpdateStatus
   popupOpen: boolean
   resting: boolean
   gameRunning: boolean
@@ -50,6 +54,8 @@ export type ToolbarAction =
   | 'retry'
   | 'togglePanel'
   | 'setPreferredClient'
+  | 'installUpdate'
+  | 'checkUpdate'
   | 'closePopup'
   | 'quit'
   | 'confirmQuit'
@@ -66,6 +72,8 @@ const TOOLBAR_ACTIONS: readonly ToolbarAction[] = [
   'retry',
   'togglePanel',
   'setPreferredClient',
+  'installUpdate',
+  'checkUpdate',
   'closePopup',
   'selectInstall',
   ...QUIT_ACTIONS
@@ -87,6 +95,12 @@ const GAMEPAD_ACTIONS: readonly ToolbarAction[] = [
 export interface WindowOptions {
   updater?: UpdaterHandlers
   isLaunchBusy?: () => boolean
+  updateStatus?: UpdateStatus
+}
+
+export interface WindowController {
+  window: BrowserWindow
+  setUpdateStatus: (patch: UpdateStatus) => void
 }
 
 function saveSettings(patch: Partial<Omit<Settings, 'schemaVersion'>>): void {
@@ -116,7 +130,7 @@ function isLaunchAllowed(
   return initiator === contents.mainFrame && isKakaoGamesUrl(contents.getURL())
 }
 
-export function createWindow(options: WindowOptions = {}): void {
+export function createWindow(options: WindowOptions = {}): WindowController {
   // Proton이 어두운 시스템 테마를 알려주면 카카오 로그인 페이지의 다크 스타일이 일부만 적용돼
   // 저장된 계정 이름이 배경과 같은 색으로 보일 수 있다. 사이트는 항상 밝은 테마로 보여 준다.
   nativeTheme.themeSource = 'light'
@@ -125,6 +139,10 @@ export function createWindow(options: WindowOptions = {}): void {
     preferredClient: settings.preferredClient,
     panelOpen: false,
     error: null,
+    updateReady: options.updateStatus?.phase === 'ready',
+    updateAvailable: options.updater !== undefined,
+    appVersion: app.getVersion(),
+    update: options.updateStatus ?? { phase: options.updater ? 'idle' : 'off' },
     popupOpen: false,
     resting: false,
     gameRunning: false,
@@ -412,6 +430,24 @@ export function createWindow(options: WindowOptions = {}): void {
           saveSettings({ preferredClient: state.preferredClient })
         }
         break
+      case 'checkUpdate':
+        if (!options.updater || ['checking', 'downloading', 'ready'].includes(state.update.phase))
+          break
+        options.updater.checkNow()
+        break
+      case 'installUpdate':
+        if (!state.updateReady || !options.updater) break
+        if (options.isLaunchBusy?.()) {
+          void dialog.showMessageBox(mainWindow, {
+            type: 'info',
+            title: 'Path of Exile 2',
+            message: '게임 실행 중에는 업데이트를 적용할 수 없습니다.',
+            detail: '게임을 종료한 뒤 다시 눌러주세요. 런처를 종료할 때도 자동으로 적용됩니다.'
+          })
+          break
+        }
+        options.updater.install()
+        break
     }
     publish()
   }
@@ -585,10 +621,41 @@ export function createWindow(options: WindowOptions = {}): void {
     void mainWindow.loadFile(join(__dirname, '../renderer/index.html'))
   }
   load(HOME_URL)
+
+  return {
+    window: mainWindow,
+    setUpdateStatus: (patch: UpdateStatus): void => {
+      const prev = state.update
+      const next: UpdateStatus = {
+        ...patch,
+        version: patch.version ?? prev.version,
+        checkedAt: prev.checkedAt,
+        lastOk: prev.lastOk
+      }
+      if (['latest', 'available', 'ready'].includes(patch.phase)) {
+        next.checkedAt = Date.now()
+        next.lastOk = true
+      } else if (patch.phase === 'error') {
+        next.checkedAt = Date.now()
+        next.lastOk = false
+      }
+      if (patch.phase !== 'downloading') delete next.percent
+      state.update = next
+      state.updateReady = patch.phase === 'ready'
+      publish()
+    }
+  }
 }
 
 export function initializeApp(updater?: UpdaterHandlers, isLaunchBusy?: () => boolean): void {
-  const openWindow = (): void => createWindow({ updater, isLaunchBusy })
+  const controllers = new Set<WindowController>()
+  let updateStatus: UpdateStatus | undefined
+
+  const openWindow = (): void => {
+    const controller = createWindow({ updater, isLaunchBusy, updateStatus })
+    controllers.add(controller)
+    controller.window.on('closed', () => controllers.delete(controller))
+  }
 
   // This method will be called when Electron has finished
   // initialization and is ready to create browser windows.
@@ -625,5 +692,8 @@ export function initializeApp(updater?: UpdaterHandlers, isLaunchBusy?: () => bo
     }
   })
 
-  updater?.registerListeners()
+  updater?.registerListeners((patch) => {
+    updateStatus = { ...patch, version: patch.version ?? updateStatus?.version }
+    controllers.forEach((controller) => controller.setUpdateStatus(patch))
+  })
 }
