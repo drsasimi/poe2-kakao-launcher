@@ -219,6 +219,67 @@ td {
   border-bottom: 1px solid var(--line);
 }
 
+/* 런처 키보드. 높이는 src/main/app.ts의 KEYBOARD_HEIGHT와 같아야 한다. */
+#onscreen-keyboard {
+  position: fixed;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  height: 300px;
+  padding: 8px;
+  border-top: 1px solid var(--line);
+  background: var(--bar);
+}
+
+.key-row {
+  display: flex;
+  flex: 1;
+  gap: 6px;
+}
+
+.key-row button {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 0;
+  font-size: 20px;
+}
+
+/* 터치하면 마지막에 누른 자리에 강조가 남는다. 비밀번호의 끝 글자가 보이지 않게 끈다. */
+.key-row button:hover {
+  border-color: var(--line);
+}
+
+.key-row button[data-key='Shift'],
+.key-row button[data-key='Page'],
+.key-row button[data-key='Backspace'],
+.key-row button[data-key='Enter'],
+.key-row button[data-key='Tab'],
+.key-row button[data-action] {
+  font-size: 16px;
+}
+
+.key-row button:active {
+  border-color: var(--focus);
+  background: var(--focus);
+  color: #160f05;
+}
+
+.key-row small {
+  position: absolute;
+  top: 3px;
+  right: 7px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.key-row button:active small {
+  color: inherit;
+}
+
 /* 상단 업데이트 상태 박스 */
 .update {
   position: relative;

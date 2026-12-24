@@ -3,15 +3,20 @@ import * as fs from 'fs'
 import * as path from 'path'
 
 export type PreferredClient = 'kakao' | 'global' | 'ask'
+export type KeyboardType = 'launcher' | 'steam'
 
 export interface Settings {
   schemaVersion: 1
   preferredClient: PreferredClient
+  autoKeyboard: boolean
+  keyboardType: KeyboardType
 }
 
 export const DEFAULT_SETTINGS: Settings = {
   schemaVersion: 1,
-  preferredClient: 'kakao'
+  preferredClient: 'kakao',
+  autoKeyboard: true,
+  keyboardType: 'launcher'
 }
 
 const SETTINGS_FILE = 'settings.json'
@@ -25,7 +30,10 @@ function normalize(raw: unknown): Settings {
   const preferredClient = ['kakao', 'global', 'ask'].includes(source.preferredClient as string)
     ? (source.preferredClient as PreferredClient)
     : DEFAULT_SETTINGS.preferredClient
-  return { schemaVersion: 1, preferredClient }
+  const autoKeyboard =
+    typeof source.autoKeyboard === 'boolean' ? source.autoKeyboard : DEFAULT_SETTINGS.autoKeyboard
+  const keyboardType = source.keyboardType === 'steam' ? 'steam' : DEFAULT_SETTINGS.keyboardType
+  return { schemaVersion: 1, preferredClient, autoKeyboard, keyboardType }
 }
 
 export function loadSettings(): Settings {

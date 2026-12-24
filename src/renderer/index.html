@@ -82,6 +82,19 @@
       <button
         type="button"
         class="icon"
+        data-action="openKeyboard"
+        id="keyboard"
+        aria-label="키보드"
+        title="키보드 열기"
+      >
+        <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <rect x="3" y="6" width="18" height="12" rx="2" />
+          <path d="M7 10h.01M11 10h.01M15 10h.01M7 14h10" />
+        </svg>
+      </button>
+      <button
+        type="button"
+        class="icon"
         data-action="togglePanel"
         id="settings"
         aria-label="설정"
@@ -121,6 +134,28 @@
         </p>
       </section>
       <section>
+        <h2>입력칸 키보드</h2>
+        <div class="choices" role="radiogroup" aria-label="키보드 종류">
+          <button type="button" data-keyboard-type="launcher" role="radio">
+            런처 키보드 (기본)
+          </button>
+          <button type="button" data-keyboard-type="steam" role="radio">Steam 키보드</button>
+        </div>
+        <p class="hint">
+          런처 키보드는 떠 있어도 다른 입력칸과 버튼이 바로 눌려요. 누른 글자는 저장하지 않아요.
+          Steam 키보드는 먼저 닫아야 다른 버튼이 눌려요. 런처 키보드에는 한글이 없으니, 한글을 써야
+          하면 입력칸을 누른 뒤 STEAM + X로 Steam 키보드를 여세요.
+        </p>
+        <div class="choices" role="radiogroup" aria-label="키보드 자동 열기">
+          <button type="button" data-auto-keyboard="on" role="radio">자동으로 열기 (기본)</button>
+          <button type="button" data-auto-keyboard="off" role="radio">직접 열기</button>
+        </div>
+        <p class="hint">
+          자동으로 열기는 게임 모드에서 로그인이나 인증번호 입력칸을 누를 때 동작해요. 안 열리면
+          툴바의 키보드 버튼을 누르세요.
+        </p>
+      </section>
+      <section>
         <h2>업데이트</h2>
         <p class="hint" id="update-detail"></p>
       </section>
@@ -132,7 +167,7 @@
         </p>
         <table>
           <tr>
-            <td>뒤로 (설정창·팝업이면 닫기)</td>
+            <td>뒤로 (키보드·설정창·팝업이면 닫기)</td>
             <td>B</td>
             <td>Alt + ←</td>
           </tr>
@@ -214,6 +249,8 @@
       </div>
       <div id="install-choices" class="install-choices"></div>
     </main>
+
+    <div id="onscreen-keyboard" role="group" aria-label="런처 키보드" hidden></div>
 
     <script type="module" src="./src/renderer.ts"></script>
   </body>

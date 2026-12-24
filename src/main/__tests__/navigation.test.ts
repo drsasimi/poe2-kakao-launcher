@@ -4,6 +4,7 @@ import {
   HOME_URL,
   goBackOrHome,
   isKakaoGamesUrl,
+  isKakaoPage,
   isReportableLoadFailure,
   isZoomShortcut,
   shortcutFor
@@ -33,6 +34,29 @@ describe('isKakaoGamesUrl', () => {
     ''
   ])('rejects %s', (url) => {
     expect(isKakaoGamesUrl(url)).toBe(false)
+  })
+})
+
+describe('isKakaoPage', () => {
+  it.each([
+    'https://accounts.kakao.com/login',
+    'https://pathofexile2.kakaogames.com/main',
+    'https://kakaogames.com/'
+  ])('accepts %s', (url) => {
+    expect(isKakaoPage(url)).toBe(true)
+  })
+
+  it.each([
+    'http://accounts.kakao.com/login',
+    'https://kakao.com.evil.example/',
+    'https://evil.example/?next=kakao.com',
+    'https://notkakao.com/',
+    'about:blank',
+    'steam://open/keyboard',
+    'not a url',
+    ''
+  ])('rejects %s', (url) => {
+    expect(isKakaoPage(url)).toBe(false)
   })
 })
 
