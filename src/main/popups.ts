@@ -5,6 +5,7 @@ import {
   type Event,
   type Input,
   type InputEvent,
+  type IpcMainEvent,
   type Rectangle,
   type WebContents,
   type WindowOpenHandlerResponse
@@ -14,6 +15,10 @@ import { blockHttp } from './navigation'
 export interface PopupHooks {
   // 사이트가 놓이는 영역(툴바 아래). 팝업도 같은 자리에 겹쳐 놓는다.
   area: () => Rectangle
+  onTextFocus: (contents: WebContents, event: IpcMainEvent, returned?: unknown) => void
+  onTextDone: (contents: WebContents) => void
+  // 입력칸이 아닌 곳을 눌렀거나 다른 페이지로 넘어가서 입력칸이 없어졌을 때 부른다.
+  onTextLeave: (contents: WebContents) => void
   onInput: (event: Event, input: Input) => void
   // 누르기나 글자 입력처럼 화면이 바뀔 만한 일이 있을 때 부른다.
   onActivity: (event: Event, input: InputEvent) => void
@@ -37,7 +42,7 @@ export interface PopupStack {
 }
 
 // 게임 모드의 화면 프로그램(gamescope)은 메인 창에 딸린 창이 뜨면 그 창만 보여 준다. 그러면 툴바가 사라져
-// 터치로 닫을 수 없다. 그래서 사이트가 여는 창을 따로 띄우지 않고 툴바 아래에 넣는다.
+// 터치로 닫거나 키보드를 열 수 없다. 그래서 사이트가 여는 창을 따로 띄우지 않고 툴바 아래에 넣는다.
 export function createPopupStack(window: BrowserWindow, hooks: PopupHooks): PopupStack {
   const popups: { contents: WebContents; view: WebContentsView }[] = []
   let visible = true
@@ -59,7 +64,7 @@ export function createPopupStack(window: BrowserWindow, hooks: PopupHooks): Popu
     open: (options): WebContents => {
       // Electron은 새로 열린 페이지를 options.webContents로 넘기지만 타입에는 빠져 있다.
       const { webContents: contents } = options as { webContents: WebContents }
-      // webPreferences를 함께 넘기지 않으면 sandbox 같은 설정이 초기화된다.
+      // webPreferences를 함께 넘기지 않으면 설정이 초기화돼 preload(입력칸 알림)가 사라진다.
       const view = new WebContentsView({
         webContents: contents,
         webPreferences: options.webPreferences
@@ -72,7 +77,19 @@ export function createPopupStack(window: BrowserWindow, hooks: PopupHooks): Popu
       sync()
 
       blockHttp(contents)
+      contents.ipc.on('launcher:text-focus', (event, returned) =>
+        hooks.onTextFocus(contents, event, returned)
+      )
+      contents.ipc.on('launcher:text-done', () => hooks.onTextDone(contents))
+      contents.ipc.on('launcher:text-leave', () => hooks.onTextLeave(contents))
+      contents.on('did-navigate', () => hooks.onTextLeave(contents))
       contents.on('before-input-event', hooks.onInput)
+      // 다른 회사의 본인 확인 창과 페이지 속 페이지(iframe)에는 preload가 없어 입력이 끝나도 알리지 못한다.
+      contents.on('before-input-event', (_event, input) => {
+        if (input.type !== 'keyDown' || input.key !== 'Enter' || input.isComposing) return
+        if (!options.webPreferences?.preload || contents.focusedFrame?.parent)
+          hooks.onTextDone(contents)
+      })
       contents.on('input-event', hooks.onActivity)
       contents.on('focus', () => hooks.onFocus(contents))
       // 페이지가 창 크기를 바꾸려 하면 메인 창이 대신 바뀌므로 막는다.
