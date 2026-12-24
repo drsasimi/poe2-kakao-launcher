@@ -1,5 +1,6 @@
 import type { LauncherState } from '../../preload/index.d'
 import { watchGamepads, type GamepadCommand } from './gamepad'
+import { describeUpdate } from './updateView'
 
 function byId<T extends HTMLElement>(id: string): T {
   return document.getElementById(id) as T
@@ -34,6 +35,27 @@ function renderInstallPicker(rows: LauncherState['installPrompt']): void {
   safeButton?.focus()
 }
 
+function renderUpdate(state: LauncherState, picking: boolean): void {
+  const view = describeUpdate(state.update, state.appVersion)
+  byId('update').dataset.tone = view.tone
+  byId('update-label').textContent = view.label
+  byId('update').title = view.detail
+  byId('update-detail').textContent = view.detail
+  const bar = byId<HTMLProgressElement>('update-progress')
+  bar.hidden = view.progress === null
+  if (view.progress !== null) bar.value = view.progress
+  const action = byId<HTMLButtonElement>('update-action')
+  action.dataset.action = view.action
+  action.setAttribute('aria-label', view.actionLabel)
+  action.title = view.actionLabel
+  action.disabled = picking || view.actionDisabled
+  const text = byId('update-action-text')
+  text.hidden = view.actionText === null
+  text.textContent = view.actionText ?? ''
+  byId('update-icon-check').hidden = view.action !== 'checkUpdate'
+  byId('update-icon-apply').hidden = view.action !== 'installUpdate'
+}
+
 function render(state: LauncherState): void {
   byId('close-popup').hidden = !state.popupOpen
   byId('settings').setAttribute('aria-pressed', String(state.panelOpen))
@@ -43,6 +65,7 @@ function render(state: LauncherState): void {
   document.querySelectorAll<HTMLButtonElement>('#toolbar button').forEach((button) => {
     button.disabled = picking
   })
+  renderUpdate(state, picking)
   byId('panel').hidden = picking || !state.panelOpen
   byId('resting').hidden = state.panelOpen || prompting || !state.resting
   byId('error').hidden = state.panelOpen || prompting || state.resting || state.error === null

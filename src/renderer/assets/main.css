@@ -219,6 +219,107 @@ td {
   border-bottom: 1px solid var(--line);
 }
 
+/* 상단 업데이트 상태 박스 */
+.update {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 1 440px;
+  min-width: 0;
+  height: 36px;
+  margin-left: 6px;
+  padding: 0 4px 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #1d1b22;
+}
+
+.update-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.update button {
+  min-height: 28px;
+  min-width: 32px;
+  padding: 0 6px;
+  border-color: transparent;
+  background: transparent;
+}
+
+.update button.icon {
+  width: auto;
+}
+
+.update button:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+.update[data-tone='active'] {
+  border-color: var(--accent);
+}
+
+.update[data-tone='active'] .update-label {
+  color: var(--text);
+}
+
+.update[data-tone='ready'] {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+.update[data-tone='ready'] .update-label {
+  color: #160f05;
+  font-weight: 700;
+}
+
+.update[data-tone='ready'] button {
+  border-color: #160f05;
+  color: #160f05;
+  font-weight: 700;
+}
+
+.update[data-tone='warn'] {
+  border-color: var(--warn);
+}
+
+.update[data-tone='warn'] .update-label {
+  color: var(--warn);
+}
+
+.update progress {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  width: 100%;
+  height: 3px;
+  border: 0;
+  border-radius: 0 0 5px 5px;
+  appearance: none;
+  background: transparent;
+}
+
+.update progress::-webkit-progress-bar {
+  border-radius: 0 0 5px 5px;
+  background: transparent;
+}
+
+.update progress::-webkit-progress-value {
+  border-radius: 0 0 5px 5px;
+  background: var(--focus);
+}
+
+#update-icon-check,
+#update-icon-apply {
+  display: inline-flex;
+}
+
 [hidden] {
   display: none !important;
 }

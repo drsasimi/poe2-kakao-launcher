@@ -52,6 +52,32 @@
         </svg>
         창 닫기
       </button>
+      <div id="update" class="update" data-tone="quiet" role="status" aria-live="polite">
+        <span id="update-label" class="update-label"></span>
+        <progress id="update-progress" max="100" value="0" hidden></progress>
+        <button
+          type="button"
+          class="icon"
+          id="update-action"
+          data-action="checkUpdate"
+          aria-label="업데이트 확인"
+          title="업데이트 확인"
+        >
+          <span id="update-icon-check"
+            ><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <path d="M3 12a9 9 0 0 1 15-6.7L21 8" />
+              <path d="M21 3v5h-5" />
+              <path d="M21 12a9 9 0 0 1-15 6.7L3 16" />
+              <path d="M3 21v-5h5" /></svg></span
+          ><span id="update-icon-apply" hidden
+            ><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <path d="M12 4v11" />
+              <path d="m7.5 11 4.5 4.5 4.5-4.5" />
+              <path d="M5 20h14" /></svg
+          ></span>
+          <span id="update-action-text" hidden></span>
+        </button>
+      </div>
       <span class="spacer"></span>
       <button
         type="button"
@@ -93,6 +119,10 @@
         <p class="hint">
           글로벌은 서울 게이트웨이에서 "버전정보가 맞지 않습니다" 같은 특수한 상황에서만 쓰세요.
         </p>
+      </section>
+      <section>
+        <h2>업데이트</h2>
+        <p class="hint" id="update-detail"></p>
       </section>
       <section>
         <h2>게임패드 조작</h2>
